@@ -2,7 +2,7 @@
 
 ## Dependencies
 
-Orbis is an easy to use, open-source C++ UI rendering framework powered by Direct3D 11 and Vulkan similar to Dear ImGui.
+Orbis is an easy to use, open-source C++ UI rendering framework powered by Direct3D 11 similar to Dear ImGui.
 
 | Library | Purpose | License |
 |---|---|---|
