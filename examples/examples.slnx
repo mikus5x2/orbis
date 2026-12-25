@@ -1,1 +1,3 @@
-<Solution />
+<Solution>
+  <Project Path="example_win32_dx11\example_win32_dx11.vcxproj" />
+</Solution>
