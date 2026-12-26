@@ -17,10 +17,48 @@ namespace
 		ComPtr<ID3D11RenderTargetView> renderTargetView;
 	};
 
+	bool CreateRenderTargetView(D3D11Context& context)
+	{
+		ComPtr<ID3D11Texture2D> backBuffer;
+		if (FAILED(context.swapChain->GetBuffer(0, IID_PPV_ARGS(backBuffer.ReleaseAndGetAddressOf()))))
+			return false;
+
+		return SUCCEEDED(context.device->CreateRenderTargetView(
+			backBuffer.Get(),
+			nullptr,
+			context.renderTargetView.ReleaseAndGetAddressOf()));
+	}
+
+	bool ResizeSwapChain(D3D11Context& context, UINT width, UINT height)
+	{
+		if (!context.swapChain || width == 0 || height == 0)
+			return true;
+
+		context.context->OMSetRenderTargets(0, nullptr, nullptr);
+		context.renderTargetView.Reset();
+
+		if (FAILED(context.swapChain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0)))
+			return false;
+
+		return CreateRenderTargetView(context);
+	}
+
 	LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 	{
+		if (message == WM_NCCREATE)
+		{
+			const auto* createStruct = reinterpret_cast<const CREATESTRUCTW*>(lParam);
+			SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(createStruct->lpCreateParams));
+		}
+
+		auto* d3d = reinterpret_cast<D3D11Context*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+
 		switch (message)
 		{
+		case WM_SIZE:
+			if (d3d && wParam != SIZE_MINIMIZED && !ResizeSwapChain(*d3d, LOWORD(lParam), HIWORD(lParam)))
+				PostQuitMessage(1);
+			return 0;
 		case WM_DESTROY:
 			PostQuitMessage(0);
 			return 0;
@@ -29,7 +67,7 @@ namespace
 		}
 	}
 
-	HWND CreateMainWindow(HINSTANCE instance)
+	HWND CreateMainWindow(HINSTANCE instance, void* userData)
 	{
 		WNDCLASSEXW windowClass{};
 		windowClass.cbSize = sizeof(windowClass);
@@ -56,7 +94,7 @@ namespace
 			nullptr,
 			nullptr,
 			instance,
-			nullptr);
+			userData);
 	}
 
 	bool CreateD3D11Context(HWND window, D3D11Context& outContext)
@@ -74,21 +112,21 @@ namespace
 		D3D_FEATURE_LEVEL featureLevel{};
 
 		auto create = [&](UINT flags)
-		{
-			return D3D11CreateDeviceAndSwapChain(
-				nullptr,
-				D3D_DRIVER_TYPE_HARDWARE,
-				nullptr,
-				flags,
-				featureLevels,
-				_countof(featureLevels),
-				D3D11_SDK_VERSION,
-				&swapChainDesc,
-				outContext.swapChain.ReleaseAndGetAddressOf(),
-				outContext.device.ReleaseAndGetAddressOf(),
-				&featureLevel,
-				outContext.context.ReleaseAndGetAddressOf());
-		};
+			{
+				return D3D11CreateDeviceAndSwapChain(
+					nullptr,
+					D3D_DRIVER_TYPE_HARDWARE,
+					nullptr,
+					flags,
+					featureLevels,
+					_countof(featureLevels),
+					D3D11_SDK_VERSION,
+					&swapChainDesc,
+					outContext.swapChain.ReleaseAndGetAddressOf(),
+					outContext.device.ReleaseAndGetAddressOf(),
+					&featureLevel,
+					outContext.context.ReleaseAndGetAddressOf());
+			};
 
 #ifdef _DEBUG
 		HRESULT result = create(D3D11_CREATE_DEVICE_DEBUG);
@@ -99,28 +137,16 @@ namespace
 #endif
 		return SUCCEEDED(result);
 	}
-
-	bool CreateRenderTargetView(D3D11Context& context)
-	{
-		ComPtr<ID3D11Texture2D> backBuffer;
-		if (FAILED(context.swapChain->GetBuffer(0, IID_PPV_ARGS(backBuffer.ReleaseAndGetAddressOf()))))
-			return false;
-
-		return SUCCEEDED(context.device->CreateRenderTargetView(
-			backBuffer.Get(),
-			nullptr,
-			context.renderTargetView.ReleaseAndGetAddressOf()));
-	}
 }
 
 int main()
 {
+	D3D11Context d3d{};
 	HINSTANCE instance = GetModuleHandleW(nullptr);
-	HWND window = CreateMainWindow(instance);
+	HWND window = CreateMainWindow(instance, &d3d);
 	if (!window)
 		return 1;
 
-	D3D11Context d3d{};
 	if (!CreateD3D11Context(window, d3d) || !CreateRenderTargetView(d3d))
 		return 1;
 
@@ -152,7 +178,12 @@ int main()
 
 		d3d.context->OMSetRenderTargets(1, d3d.renderTargetView.GetAddressOf(), nullptr);
 		d3d.context->ClearRenderTargetView(d3d.renderTargetView.Get(), clearColor);
-		d3d.swapChain->Present(1, 0);
+
+		if (FAILED(d3d.swapChain->Present(1, 0)))
+		{
+			exitCode = 1;
+			break;
+		}
 	}
 
 	return exitCode;
