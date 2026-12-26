@@ -1,5 +1,7 @@
 #include "orbis.h"
 
+#include <cmath>
+
 namespace orbis
 {
 	namespace
@@ -23,6 +25,33 @@ namespace orbis
 			data.indices.push_back(baseVertex + 0);
 			data.indices.push_back(baseVertex + 2);
 			data.indices.push_back(baseVertex + 3);
+		}
+
+		bool addSegment(DrawData& data, Vec2 from, Vec2 to, std::uint32_t color, float halfThickness)
+		{
+			const float dx = to.x - from.x;
+			const float dy = to.y - from.y;
+			const float lengthSq = dx * dx + dy * dy;
+			if (halfThickness <= 0.0f || lengthSq <= 1e-12f)
+				return false;
+
+			const float scale = halfThickness / std::sqrt(lengthSq);
+			const float nx = -dy * scale;
+			const float ny = dx * scale;
+			const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
+
+			data.vertices.push_back({ { from.x + nx, from.y + ny }, { 0.0f, 0.0f }, color });
+			data.vertices.push_back({ { to.x + nx, to.y + ny }, { 1.0f, 0.0f }, color });
+			data.vertices.push_back({ { to.x - nx, to.y - ny }, { 1.0f, 1.0f }, color });
+			data.vertices.push_back({ { from.x - nx, from.y - ny }, { 0.0f, 1.0f }, color });
+
+			data.indices.push_back(baseVertex + 0);
+			data.indices.push_back(baseVertex + 1);
+			data.indices.push_back(baseVertex + 2);
+			data.indices.push_back(baseVertex + 0);
+			data.indices.push_back(baseVertex + 2);
+			data.indices.push_back(baseVertex + 3);
+			return true;
 		}
 
 		void addCommand(DrawData& data, Vec2 displaySize, std::uint32_t indexCount)
@@ -101,6 +130,15 @@ namespace orbis
 		addQuad(impl->data, { rect.x, rect.y + thickness, thickness, innerHeight }, packedColor);
 		addQuad(impl->data, { rect.right() - thickness, rect.y + thickness, thickness, innerHeight }, packedColor);
 		addCommand(impl->data, impl->displaySize, 24);
+	}
+
+	void Context::line(Vec2 from, Vec2 to, Color color, float thickness)
+	{
+		const auto indexBefore = impl->data.indices.size();
+		if (!addSegment(impl->data, from, to, color.packed(), thickness * 0.5f))
+			return;
+
+		addCommand(impl->data, impl->displaySize, static_cast<std::uint32_t>(impl->data.indices.size() - indexBefore));
 	}
 
 	void Context::setDisplaySize(Vec2 size) noexcept

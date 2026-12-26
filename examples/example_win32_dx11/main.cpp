@@ -203,6 +203,7 @@ int main()
 
 		ui.fillRect({ 100.0f, 100.0f, 100.0f, 100.0f }, orbis::Color::hex(0xFF0000));
 		ui.strokeRect({ 224.0f, 100.0f, 100.0f, 100.0f }, orbis::Color::hex(0xFF0000), 2.0f);
+		ui.line({ 100.0f, 250.0f }, { 324.0f, 300.0f }, orbis::Color::hex(0xFF0000), 3.0f);
 
 		ui.render();
 

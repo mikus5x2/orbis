@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace orbis
@@ -218,6 +219,8 @@ namespace orbis
 		void render();
 		void fillRect(Rect rect, Color color);
 		void strokeRect(Rect rect, Color color, float thickness = 1.0f);
+		void line(Vec2 from, Vec2 to, Color color, float thickness = 1.0f);
+		void polyline(std::span<const Vec2> points, Color color, float thickness = 1.0f, bool closed = false);
 		void setDisplaySize(Vec2 size) noexcept;
 		const DrawData& drawData() const noexcept;
 		float scale() const noexcept;
