@@ -54,6 +54,74 @@ namespace orbis
 			return true;
 		}
 
+		constexpr float kTwoPi = 6.28318530717958647692f;
+
+		int arcSegments(float radius, float sweep)
+		{
+			const float base = std::ceil(radius * 0.5f);
+			const float full = base < 8.0f ? 8.0f : base > 128.0f ? 128.0f : base;
+			const float scaled = std::ceil(full * std::abs(sweep) / kTwoPi);
+			return scaled < 1.0f ? 1 : static_cast<int>(scaled);
+		}
+
+		void addCircleFan(DrawData& data, Vec2 center, float radius, std::uint32_t color, int segments)
+		{
+			const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
+			data.vertices.push_back({ center, { 0.5f, 0.5f }, color });
+
+			for (int i = 0; i < segments; ++i)
+			{
+				const float angle = kTwoPi * static_cast<float>(i) / static_cast<float>(segments);
+				const float c = std::cos(angle);
+				const float s = std::sin(angle);
+				data.vertices.push_back({
+					{ center.x + c * radius, center.y + s * radius },
+					{ 0.5f + c * 0.5f, 0.5f + s * 0.5f },
+					color
+				});
+			}
+
+			for (int i = 0; i < segments; ++i)
+			{
+				const std::uint32_t current = baseVertex + 1 + static_cast<std::uint32_t>(i);
+				const std::uint32_t next = baseVertex + 1 + static_cast<std::uint32_t>((i + 1) % segments);
+				data.indices.push_back(baseVertex);
+				data.indices.push_back(current);
+				data.indices.push_back(next);
+			}
+		}
+
+		void addRing(DrawData& data, Vec2 center, float radius, float startAngle, float sweep,
+			float halfThickness, std::uint32_t color, int segments)
+		{
+			const float outerRadius = radius + halfThickness;
+			const float innerRadius = radius - halfThickness;
+			const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
+
+			for (int i = 0; i <= segments; ++i)
+			{
+				const float angle = startAngle + sweep * static_cast<float>(i) / static_cast<float>(segments);
+				const float c = std::cos(angle);
+				const float s = std::sin(angle);
+				const Vec2 uv{ 0.5f + c * 0.5f, 0.5f + s * 0.5f };
+
+				data.vertices.push_back({ { center.x + c * outerRadius, center.y + s * outerRadius }, uv, color });
+				data.vertices.push_back({ { center.x + c * innerRadius, center.y + s * innerRadius }, uv, color });
+			}
+
+			for (int i = 0; i < segments; ++i)
+			{
+				const std::uint32_t outer = baseVertex + static_cast<std::uint32_t>(i) * 2;
+				const std::uint32_t inner = outer + 1;
+				data.indices.push_back(outer);
+				data.indices.push_back(inner);
+				data.indices.push_back(outer + 2);
+				data.indices.push_back(outer + 2);
+				data.indices.push_back(inner);
+				data.indices.push_back(inner + 2);
+			}
+		}
+
 		void addCommand(DrawData& data, Vec2 displaySize, std::uint32_t indexCount)
 		{
 			const Rect clip{ 0.0f, 0.0f, displaySize.x, displaySize.y };
@@ -138,6 +206,63 @@ namespace orbis
 		if (!addSegment(impl->data, from, to, color.packed(), thickness * 0.5f))
 			return;
 
+		addCommand(impl->data, impl->displaySize, static_cast<std::uint32_t>(impl->data.indices.size() - indexBefore));
+	}
+
+	void Context::fillCircle(Vec2 center, float radius, Color color)
+	{
+		if (radius <= 0.0f)
+			return;
+
+		const int segments = arcSegments(radius, kTwoPi);
+		const auto indexBefore = impl->data.indices.size();
+		addCircleFan(impl->data, center, radius, color.packed(), segments);
+		addCommand(impl->data, impl->displaySize, static_cast<std::uint32_t>(impl->data.indices.size() - indexBefore));
+	}
+
+	void Context::strokeCircle(Vec2 center, float radius, Color color, float thickness)
+	{
+		if (radius <= 0.0f || thickness <= 0.0f)
+			return;
+
+		const float halfThickness = thickness * 0.5f;
+		if (halfThickness >= radius)
+		{
+			fillCircle(center, radius + halfThickness, color);
+			return;
+		}
+
+		const int segments = arcSegments(radius, kTwoPi);
+		const auto indexBefore = impl->data.indices.size();
+		addRing(impl->data, center, radius, 0.0f, kTwoPi, halfThickness, color.packed(), segments);
+		addCommand(impl->data, impl->displaySize, static_cast<std::uint32_t>(impl->data.indices.size() - indexBefore));
+	}
+
+	void Context::arc(Vec2 center, float radius, float startAngle, float endAngle, Color color, float thickness)
+	{
+		if (radius <= 0.0f || thickness <= 0.0f)
+			return;
+
+		const float sweep = endAngle - startAngle;
+		if (std::abs(sweep) <= 1e-6f)
+			return;
+
+		if (std::abs(sweep) >= kTwoPi)
+		{
+			strokeCircle(center, radius, color, thickness);
+			return;
+		}
+
+		const float halfThickness = thickness * 0.5f;
+		if (halfThickness >= radius)
+		{
+			fillCircle(center, radius + halfThickness, color);
+			return;
+		}
+
+		const int segments = arcSegments(radius, sweep);
+		const auto indexBefore = impl->data.indices.size();
+		addRing(impl->data, center, radius, startAngle, sweep, halfThickness, color.packed(), segments);
 		addCommand(impl->data, impl->displaySize, static_cast<std::uint32_t>(impl->data.indices.size() - indexBefore));
 	}
 

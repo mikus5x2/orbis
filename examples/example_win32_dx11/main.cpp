@@ -205,6 +205,10 @@ int main()
 		ui.strokeRect({ 224.0f, 100.0f, 100.0f, 100.0f }, orbis::Color::hex(0xFF0000), 2.0f);
 		ui.line({ 100.0f, 250.0f }, { 324.0f, 300.0f }, orbis::Color::hex(0xFF0000), 3.0f);
 
+		ui.fillCircle({ 500.0f, 180.0f }, 60.0f, orbis::Color::hex(0x00AAFF));
+		ui.strokeCircle({ 660.0f, 180.0f }, 60.0f, orbis::Color::hex(0xFFAA00), 4.0f);
+		ui.arc({ 820.0f, 180.0f }, 60.0f, 0.0f, 4.5f, orbis::Color::hex(0xFF66CC), 4.0f);
+
 		ui.render();
 
 		state.d3d.context->OMSetRenderTargets(1, state.d3d.renderTargetView.GetAddressOf(), nullptr);
