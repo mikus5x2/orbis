@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace orbis
 {
@@ -132,6 +133,17 @@ namespace orbis
 				alpha
 			};
 		}
+
+		constexpr std::uint32_t packed() const noexcept
+		{
+			const auto byte = [](float value) noexcept
+			{
+				const float clamped = value < 0.0f ? 0.0f : value > 1.0f ? 1.0f : value;
+				return static_cast<std::uint32_t>(clamped * 255.0f + 0.5f);
+			};
+
+			return byte(r) | (byte(g) << 8) | (byte(b) << 16) | (byte(a) << 24);
+		}
 	};
 
 	struct Theme
@@ -171,9 +183,29 @@ namespace orbis
 		Spacing spacing;
 	};
 
+	using Index = std::uint32_t;
+
+	struct Vertex
+	{
+		Vec2 position;
+		Vec2 uv;
+		std::uint32_t color = 0xFFFFFFFF;
+	};
+
+	struct DrawCommand
+	{
+		std::uint32_t indexOffset = 0;
+		std::uint32_t indexCount = 0;
+		Rect clipRect;
+		std::uintptr_t textureId = 0;
+	};
+
 	struct DrawData
 	{
 		Vec2 displaySize;
+		std::vector<Vertex> vertices;
+		std::vector<Index> indices;
+		std::vector<DrawCommand> commands;
 	};
 
 	class Context

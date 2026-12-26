@@ -18,7 +18,10 @@ namespace orbis
 
 	void Context::newFrame()
 	{
-		impl->data = { .displaySize = impl->displaySize };
+		impl->data.displaySize = impl->displaySize;
+		impl->data.vertices.clear();
+		impl->data.indices.clear();
+		impl->data.commands.clear();
 	}
 
 	void Context::render()
