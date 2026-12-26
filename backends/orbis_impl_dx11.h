@@ -28,7 +28,25 @@ namespace orbis
 		void draw(const DrawData& data);
 
 	private:
+		bool createDeviceObjects();
+		bool createVertexBuffer(UINT capacity);
+		bool createIndexBuffer(UINT capacity);
+		bool updateVertexBuffer(const std::vector<Vertex>& vertices);
+		bool updateIndexBuffer(const std::vector<Index>& indices);
+		bool updateProjection(Vec2 displaySize);
+
 		Microsoft::WRL::ComPtr<ID3D11Device> device;
 		Microsoft::WRL::ComPtr<ID3D11DeviceContext> deviceContext;
+		Microsoft::WRL::ComPtr<ID3D11VertexShader> vertexShader;
+		Microsoft::WRL::ComPtr<ID3D11PixelShader> pixelShader;
+		Microsoft::WRL::ComPtr<ID3D11InputLayout> inputLayout;
+		Microsoft::WRL::ComPtr<ID3D11RasterizerState> rasterizerState;
+		Microsoft::WRL::ComPtr<ID3D11BlendState> blendState;
+		Microsoft::WRL::ComPtr<ID3D11DepthStencilState> depthStencilState;
+		Microsoft::WRL::ComPtr<ID3D11Buffer> constantBuffer;
+		Microsoft::WRL::ComPtr<ID3D11Buffer> vertexBuffer;
+		Microsoft::WRL::ComPtr<ID3D11Buffer> indexBuffer;
+		UINT vertexCapacity = 0;
+		UINT indexCapacity = 0;
 	};
 }

@@ -216,6 +216,7 @@ namespace orbis
 
 		void newFrame();
 		void render();
+		void fillRect(Rect rect, Color color);
 		void setDisplaySize(Vec2 size) noexcept;
 		const DrawData& drawData() const noexcept;
 		float scale() const noexcept;

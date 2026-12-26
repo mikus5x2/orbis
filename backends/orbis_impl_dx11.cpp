@@ -1,23 +1,334 @@
 #include "orbis_impl_dx11.h"
 
+#include <cstddef>
+#include <cstring>
+#include <d3dcompiler.h>
+
 #pragma comment(lib, "d3d11.lib")
+#pragma comment(lib, "d3dcompiler.lib")
 
 namespace orbis
 {
+	namespace
+	{
+		constexpr char kShaderSource[] = R"(
+cbuffer ProjectionBuffer : register(b0)
+{
+	float4x4 projection;
+};
+
+struct VSInput
+{
+	float2 position : POSITION;
+	float2 uv : TEXCOORD0;
+	float4 color : COLOR0;
+};
+
+struct PSInput
+{
+	float4 position : SV_POSITION;
+	float2 uv : TEXCOORD0;
+	float4 color : COLOR0;
+};
+
+PSInput vsMain(VSInput input)
+{
+	PSInput output;
+	output.position = mul(projection, float4(input.position, 0.0f, 1.0f));
+	output.uv = input.uv;
+	output.color = input.color;
+	return output;
+}
+
+float4 psMain(PSInput input) : SV_TARGET
+{
+	return input.color;
+}
+)";
+
+		constexpr D3D11_INPUT_ELEMENT_DESC kInputElements[] =
+		{
+			{ "POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(Vertex, position), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+			{ "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(Vertex, uv), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+			{ "COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, offsetof(Vertex, color), D3D11_INPUT_PER_VERTEX_DATA, 0 },
+		};
+
+		static_assert(sizeof(Vertex) == 20);
+
+		UINT growCapacity(UINT current, UINT required)
+		{
+			UINT capacity = current != 0 ? current : 1024;
+			while (capacity < required)
+				capacity *= 2;
+			return capacity;
+		}
+	}
+
 	D3D11Backend::D3D11Backend(ID3D11Device* device, ID3D11DeviceContext* deviceContext)
 		: device(device)
 		, deviceContext(deviceContext)
 	{
+		if (this->device.Get() && this->deviceContext.Get())
+			createDeviceObjects();
 	}
 
 	D3D11Backend::~D3D11Backend() = default;
 
 	bool D3D11Backend::valid() const noexcept
 	{
-		return device.Get() != nullptr && deviceContext.Get() != nullptr;
+		return device.Get() != nullptr
+			&& deviceContext.Get() != nullptr
+			&& vertexShader.Get() != nullptr
+			&& pixelShader.Get() != nullptr
+			&& inputLayout.Get() != nullptr
+			&& rasterizerState.Get() != nullptr
+			&& blendState.Get() != nullptr
+			&& depthStencilState.Get() != nullptr
+			&& constantBuffer.Get() != nullptr
+			&& vertexBuffer.Get() != nullptr
+			&& indexBuffer.Get() != nullptr;
 	}
 
-	void D3D11Backend::draw(const DrawData&)
+	void D3D11Backend::draw(const DrawData& data)
 	{
+		if (!valid())
+			return;
+
+		if (data.vertices.empty() || data.indices.empty() || data.commands.empty())
+			return;
+
+		if (!updateVertexBuffer(data.vertices) || !updateIndexBuffer(data.indices) || !updateProjection(data.displaySize))
+			return;
+
+		const D3D11_VIEWPORT viewport{ 0.0f, 0.0f, data.displaySize.x, data.displaySize.y, 0.0f, 1.0f };
+		deviceContext->RSSetViewports(1, &viewport);
+		deviceContext->RSSetState(rasterizerState.Get());
+		deviceContext->OMSetBlendState(blendState.Get(), nullptr, 0xFFFFFFFF);
+		deviceContext->OMSetDepthStencilState(depthStencilState.Get(), 0);
+
+		const UINT stride = sizeof(Vertex);
+		const UINT offset = 0;
+
+		deviceContext->IASetInputLayout(inputLayout.Get());
+		deviceContext->IASetVertexBuffers(0, 1, vertexBuffer.GetAddressOf(), &stride, &offset);
+		deviceContext->IASetIndexBuffer(indexBuffer.Get(), DXGI_FORMAT_R32_UINT, 0);
+		deviceContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		deviceContext->VSSetShader(vertexShader.Get(), nullptr, 0);
+		deviceContext->VSSetConstantBuffers(0, 1, constantBuffer.GetAddressOf());
+		deviceContext->GSSetShader(nullptr, nullptr, 0);
+		deviceContext->HSSetShader(nullptr, nullptr, 0);
+		deviceContext->DSSetShader(nullptr, nullptr, 0);
+		deviceContext->PSSetShader(pixelShader.Get(), nullptr, 0);
+
+		for (const DrawCommand& command : data.commands)
+		{
+			if (command.indexCount == 0)
+				continue;
+
+			const D3D11_RECT scissor{
+				static_cast<LONG>(command.clipRect.x),
+				static_cast<LONG>(command.clipRect.y),
+				static_cast<LONG>(command.clipRect.right()),
+				static_cast<LONG>(command.clipRect.bottom())
+			};
+
+			deviceContext->RSSetScissorRects(1, &scissor);
+			deviceContext->DrawIndexed(command.indexCount, command.indexOffset, 0);
+		}
+	}
+
+	bool D3D11Backend::createVertexBuffer(UINT capacity)
+	{
+		D3D11_BUFFER_DESC desc{};
+		desc.ByteWidth = capacity * static_cast<UINT>(sizeof(Vertex));
+		desc.Usage = D3D11_USAGE_DYNAMIC;
+		desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+
+		Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;
+		if (FAILED(device->CreateBuffer(&desc, nullptr, buffer.GetAddressOf())))
+			return false;
+
+		vertexBuffer = buffer;
+		vertexCapacity = capacity;
+		return true;
+	}
+
+	bool D3D11Backend::createIndexBuffer(UINT capacity)
+	{
+		D3D11_BUFFER_DESC desc{};
+		desc.ByteWidth = capacity * static_cast<UINT>(sizeof(Index));
+		desc.Usage = D3D11_USAGE_DYNAMIC;
+		desc.BindFlags = D3D11_BIND_INDEX_BUFFER;
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+
+		Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;
+		if (FAILED(device->CreateBuffer(&desc, nullptr, buffer.GetAddressOf())))
+			return false;
+
+		indexBuffer = buffer;
+		indexCapacity = capacity;
+		return true;
+	}
+
+	bool D3D11Backend::updateVertexBuffer(const std::vector<Vertex>& vertices)
+	{
+		const UINT count = static_cast<UINT>(vertices.size());
+		if (count > vertexCapacity && !createVertexBuffer(growCapacity(vertexCapacity, count)))
+			return false;
+
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		if (FAILED(deviceContext->Map(vertexBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+			return false;
+
+		std::memcpy(mapped.pData, vertices.data(), count * sizeof(Vertex));
+		deviceContext->Unmap(vertexBuffer.Get(), 0);
+		return true;
+	}
+
+	bool D3D11Backend::updateIndexBuffer(const std::vector<Index>& indices)
+	{
+		const UINT count = static_cast<UINT>(indices.size());
+		if (count > indexCapacity && !createIndexBuffer(growCapacity(indexCapacity, count)))
+			return false;
+
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		if (FAILED(deviceContext->Map(indexBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+			return false;
+
+		std::memcpy(mapped.pData, indices.data(), count * sizeof(Index));
+		deviceContext->Unmap(indexBuffer.Get(), 0);
+		return true;
+	}
+
+	bool D3D11Backend::updateProjection(Vec2 displaySize)
+	{
+		if (displaySize.x <= 0.0f || displaySize.y <= 0.0f)
+			return false;
+
+		const float projection[16] =
+		{
+			2.0f / displaySize.x, 0.0f, 0.0f, 0.0f,
+			0.0f, -2.0f / displaySize.y, 0.0f, 0.0f,
+			0.0f, 0.0f, -1.0f, 0.0f,
+			-1.0f, 1.0f, 0.0f, 1.0f
+		};
+
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		if (FAILED(deviceContext->Map(constantBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+			return false;
+
+		std::memcpy(mapped.pData, projection, sizeof(projection));
+		deviceContext->Unmap(constantBuffer.Get(), 0);
+		return true;
+	}
+
+	bool D3D11Backend::createDeviceObjects()
+	{
+		Microsoft::WRL::ComPtr<ID3DBlob> vertexBlob;
+		Microsoft::WRL::ComPtr<ID3DBlob> pixelBlob;
+		Microsoft::WRL::ComPtr<ID3DBlob> errorBlob;
+
+		if (FAILED(D3DCompile(
+			kShaderSource,
+			sizeof(kShaderSource) - 1,
+			nullptr,
+			nullptr,
+			nullptr,
+			"vsMain",
+			"vs_5_0",
+			0,
+			0,
+			vertexBlob.GetAddressOf(),
+			errorBlob.ReleaseAndGetAddressOf())))
+		{
+			if (errorBlob)
+				OutputDebugStringA(static_cast<const char*>(errorBlob->GetBufferPointer()));
+			return false;
+		}
+
+		if (FAILED(D3DCompile(
+			kShaderSource,
+			sizeof(kShaderSource) - 1,
+			nullptr,
+			nullptr,
+			nullptr,
+			"psMain",
+			"ps_5_0",
+			0,
+			0,
+			pixelBlob.GetAddressOf(),
+			errorBlob.ReleaseAndGetAddressOf())))
+		{
+			if (errorBlob)
+				OutputDebugStringA(static_cast<const char*>(errorBlob->GetBufferPointer()));
+			return false;
+		}
+
+		if (FAILED(device->CreateVertexShader(
+			vertexBlob->GetBufferPointer(),
+			vertexBlob->GetBufferSize(),
+			nullptr,
+			vertexShader.GetAddressOf())))
+			return false;
+
+		if (FAILED(device->CreatePixelShader(
+			pixelBlob->GetBufferPointer(),
+			pixelBlob->GetBufferSize(),
+			nullptr,
+			pixelShader.GetAddressOf())))
+			return false;
+
+		if (FAILED(device->CreateInputLayout(
+			kInputElements,
+			_countof(kInputElements),
+			vertexBlob->GetBufferPointer(),
+			vertexBlob->GetBufferSize(),
+			inputLayout.GetAddressOf())))
+			return false;
+
+		D3D11_BUFFER_DESC bufferDesc{};
+		bufferDesc.ByteWidth = sizeof(float) * 16;
+		bufferDesc.Usage = D3D11_USAGE_DYNAMIC;
+		bufferDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+		bufferDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+
+		if (FAILED(device->CreateBuffer(&bufferDesc, nullptr, constantBuffer.GetAddressOf())))
+			return false;
+
+		D3D11_RASTERIZER_DESC rasterizerDesc{};
+		rasterizerDesc.FillMode = D3D11_FILL_SOLID;
+		rasterizerDesc.CullMode = D3D11_CULL_NONE;
+		rasterizerDesc.ScissorEnable = TRUE;
+
+		if (FAILED(device->CreateRasterizerState(&rasterizerDesc, rasterizerState.GetAddressOf())))
+			return false;
+
+		D3D11_BLEND_DESC blendDesc{};
+		auto& target = blendDesc.RenderTarget[0];
+		target.BlendEnable = TRUE;
+		target.SrcBlend = D3D11_BLEND_SRC_ALPHA;
+		target.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+		target.BlendOp = D3D11_BLEND_OP_ADD;
+		target.SrcBlendAlpha = D3D11_BLEND_ONE;
+		target.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+		target.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+		target.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+
+		if (FAILED(device->CreateBlendState(&blendDesc, blendState.GetAddressOf())))
+			return false;
+
+		D3D11_DEPTH_STENCIL_DESC depthDesc{};
+		depthDesc.DepthEnable = FALSE;
+		depthDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+		depthDesc.DepthFunc = D3D11_COMPARISON_ALWAYS;
+
+		if (FAILED(device->CreateDepthStencilState(&depthDesc, depthStencilState.GetAddressOf())))
+			return false;
+
+		if (!createVertexBuffer(1024) || !createIndexBuffer(1024))
+			return false;
+
+		return true;
 	}
 }

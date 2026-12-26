@@ -200,6 +200,16 @@ int main()
 
 		platform.newFrame();
 		ui.newFrame();
+
+		const orbis::Vec2 displaySize = ui.drawData().displaySize;
+		constexpr orbis::Vec2 rectSize{ 100.0f, 100.0f };
+		ui.fillRect({
+			(displaySize.x - rectSize.x) * 0.5f,
+			(displaySize.y - rectSize.y) * 0.5f,
+			rectSize.x,
+			rectSize.y
+		}, orbis::Color::hex(0xFF0000));
+
 		ui.render();
 
 		state.d3d.context->OMSetRenderTargets(1, state.d3d.renderTargetView.GetAddressOf(), nullptr);
