@@ -144,6 +144,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\..\orbis.cpp" />
+    <ClCompile Include="..\..\orbis_draw.cpp" />
     <ClInclude Include="..\..\*.h" />
   </ItemGroup>
   <ItemGroup>

@@ -44,52 +44,6 @@ namespace orbis
 
 	constexpr Vec2 operator*(float scalar, Vec2 vector) noexcept { return vector * scalar; }
 
-	struct Vec4
-	{
-		float x = 0.0f;
-		float y = 0.0f;
-		float z = 0.0f;
-		float w = 0.0f;
-
-		constexpr Vec4 operator+(Vec4 other) const noexcept { return { x + other.x, y + other.y, z + other.z, w + other.w }; }
-		constexpr Vec4 operator-(Vec4 other) const noexcept { return { x - other.x, y - other.y, z - other.z, w - other.w }; }
-		constexpr Vec4 operator*(Vec4 other) const noexcept { return { x * other.x, y * other.y, z * other.z, w * other.w }; }
-		constexpr Vec4 operator/(Vec4 other) const noexcept { return { x / other.x, y / other.y, z / other.z, w / other.w }; }
-		constexpr Vec4 operator*(float scalar) const noexcept { return { x * scalar, y * scalar, z * scalar, w * scalar }; }
-		constexpr Vec4 operator/(float scalar) const noexcept { return { x / scalar, y / scalar, z / scalar, w / scalar }; }
-
-		constexpr Vec4& operator+=(Vec4 other) noexcept
-		{
-			x += other.x;
-			y += other.y;
-			z += other.z;
-			w += other.w;
-			return *this;
-		}
-
-		constexpr Vec4& operator-=(Vec4 other) noexcept
-		{
-			x -= other.x;
-			y -= other.y;
-			z -= other.z;
-			w -= other.w;
-			return *this;
-		}
-
-		constexpr Vec4& operator*=(float scalar) noexcept
-		{
-			x *= scalar;
-			y *= scalar;
-			z *= scalar;
-			w *= scalar;
-			return *this;
-		}
-
-		constexpr bool operator==(const Vec4&) const noexcept = default;
-	};
-
-	constexpr Vec4 operator*(float scalar, Vec4 vector) noexcept { return vector * scalar; }
-
 	struct Rect
 	{
 		float x = 0.0f;
@@ -216,12 +170,11 @@ namespace orbis
 
 		void newFrame();
 		void render();
-		void fillRect(Rect rect, Color color);
-		void strokeRect(Rect rect, Color color, float thickness = 1.0f);
+		void fillRect(Rect rect, Color color, float rounding = 0.0f);
+		void strokeRect(Rect rect, Color color, float thickness = 1.0f, float rounding = 0.0f);
 		void line(Vec2 from, Vec2 to, Color color, float thickness = 1.0f);
 		void fillCircle(Vec2 center, float radius, Color color);
 		void strokeCircle(Vec2 center, float radius, Color color, float thickness = 1.0f);
-		void arc(Vec2 center, float radius, float startAngle, float endAngle, Color color, float thickness = 1.0f);
 		void setDisplaySize(Vec2 size) noexcept;
 		const DrawData& drawData() const noexcept;
 		float scale() const noexcept;

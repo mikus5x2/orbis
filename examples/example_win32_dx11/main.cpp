@@ -207,7 +207,9 @@ int main()
 
 		ui.fillCircle({ 500.0f, 180.0f }, 60.0f, orbis::Color::hex(0x00AAFF));
 		ui.strokeCircle({ 660.0f, 180.0f }, 60.0f, orbis::Color::hex(0xFFAA00), 4.0f);
-		ui.arc({ 820.0f, 180.0f }, 60.0f, 0.0f, 4.5f, orbis::Color::hex(0xFF66CC), 4.0f);
+
+		ui.fillRect({ 480.0f, 340.0f, 160.0f, 100.0f }, orbis::Color::hex(0x00CC88), 20.0f);
+		ui.strokeRect({ 680.0f, 340.0f, 160.0f, 100.0f }, orbis::Color::hex(0xFFFFFF), 4.0f, 20.0f);
 
 		ui.render();
 
