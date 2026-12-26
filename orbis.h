@@ -100,6 +100,14 @@ namespace orbis
 		}
 	};
 
+	struct Gradient
+	{
+		Color topLeft;
+		Color topRight;
+		Color bottomRight;
+		Color bottomLeft;
+	};
+
 	struct Theme
 	{
 		struct Colors
@@ -171,10 +179,15 @@ namespace orbis
 		void newFrame();
 		void render();
 		void fillRect(Rect rect, Color color, float rounding = 0.0f);
+		void fillRect(Rect rect, const Gradient& gradient, float rounding = 0.0f);
 		void strokeRect(Rect rect, Color color, float thickness = 1.0f, float rounding = 0.0f);
+		void strokeRect(Rect rect, const Gradient& gradient, float thickness = 1.0f, float rounding = 0.0f);
 		void line(Vec2 from, Vec2 to, Color color, float thickness = 1.0f);
+		void line(Vec2 from, Vec2 to, Color fromColor, Color toColor, float thickness = 1.0f);
 		void fillCircle(Vec2 center, float radius, Color color);
+		void fillCircle(Vec2 center, float radius, Color innerColor, Color outerColor);
 		void strokeCircle(Vec2 center, float radius, Color color, float thickness = 1.0f);
+		void strokeCircle(Vec2 center, float radius, Color innerColor, Color outerColor, float thickness = 1.0f);
 		void setDisplaySize(Vec2 size) noexcept;
 		const DrawData& drawData() const noexcept;
 		float scale() const noexcept;

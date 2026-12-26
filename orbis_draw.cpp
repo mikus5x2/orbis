@@ -15,11 +15,83 @@ namespace orbis::detail
 		constexpr int kMaxPathPoints = 4 * (kMaxCornerSegments + 1);
 
 		using PathBuffer = std::array<Vec2, kMaxPathPoints>;
+		using ColorBuffer = std::array<std::uint32_t, kMaxPathPoints>;
 		using CornerTable = std::array<Vec2, kMaxCornerSegments + 1>;
+
+		struct PackedGradient
+		{
+			std::uint32_t topLeft;
+			std::uint32_t topRight;
+			std::uint32_t bottomRight;
+			std::uint32_t bottomLeft;
+		};
+
+		constexpr Vec2 kWhiteUv{ 0.0f, 0.0f };
+
+		void addVertex(DrawData& data, Vec2 position, std::uint32_t color) // fix uvs before adding textures
+		{
+			data.vertices.push_back({ position, kWhiteUv, color }); 
+		}
 
 		void addTriangle(DrawData& data, std::uint32_t a, std::uint32_t b, std::uint32_t c)
 		{
 			data.indices.insert(data.indices.end(), { a, b, c });
+		}
+
+		void addQuad(DrawData& data, Rect rect, std::uint32_t topLeft, std::uint32_t topRight,
+			std::uint32_t bottomRight, std::uint32_t bottomLeft)
+		{
+			const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
+			const float left = rect.x;
+			const float top = rect.y;
+			const float right = rect.right();
+			const float bottom = rect.bottom();
+
+			addVertex(data, { left, top }, topLeft);
+			addVertex(data, { right, top }, topRight);
+			addVertex(data, { right, bottom }, bottomRight);
+			addVertex(data, { left, bottom }, bottomLeft);
+
+			addTriangle(data, baseVertex + 0, baseVertex + 1, baseVertex + 2);
+			addTriangle(data, baseVertex + 0, baseVertex + 2, baseVertex + 3);
+		}
+
+		std::uint32_t lerpColor(std::uint32_t a, std::uint32_t b, float t)
+		{
+			const auto channel = [t](std::uint32_t from, std::uint32_t to)
+			{
+				return static_cast<std::uint32_t>(
+					static_cast<float>(from) + (static_cast<float>(to) - static_cast<float>(from)) * t + 0.5f);
+			};
+
+			return channel(a & 0xFFu, b & 0xFFu)
+				| (channel((a >> 8) & 0xFFu, (b >> 8) & 0xFFu) << 8)
+				| (channel((a >> 16) & 0xFFu, (b >> 16) & 0xFFu) << 16)
+				| (channel((a >> 24) & 0xFFu, (b >> 24) & 0xFFu) << 24);
+		}
+
+		PackedGradient packGradient(const Gradient& gradient)
+		{
+			return {
+				gradient.topLeft.packed(),
+				gradient.topRight.packed(),
+				gradient.bottomRight.packed(),
+				gradient.bottomLeft.packed()
+			};
+		}
+
+		std::uint32_t sampleGradient(const PackedGradient& gradient, float u, float v)
+		{
+			const std::uint32_t top = lerpColor(gradient.topLeft, gradient.topRight, u);
+			const std::uint32_t bottom = lerpColor(gradient.bottomLeft, gradient.bottomRight, u);
+			return lerpColor(top, bottom, v);
+		}
+
+		std::uint32_t sampleGradient(const PackedGradient& gradient, Rect rect, Vec2 point)
+		{
+			const float u = std::clamp((point.x - rect.x) / rect.width, 0.0f, 1.0f);
+			const float v = std::clamp((point.y - rect.y) / rect.height, 0.0f, 1.0f);
+			return sampleGradient(gradient, u, v);
 		}
 
 		int roundedRectSegments(float radius)
@@ -74,14 +146,14 @@ namespace orbis::detail
 			return (color & 0x00FFFFFFu) | (alpha << 24);
 		}
 
-		void addStrip(DrawData& data, const PathBuffer& a, std::uint32_t colorA,
-			const PathBuffer& b, std::uint32_t colorB, int count)
+		void addStrip(DrawData& data, const PathBuffer& a, const ColorBuffer& colorsA,
+			const PathBuffer& b, const ColorBuffer& colorsB, int count)
 		{
 			const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
 			for (int i = 0; i < count; ++i)
 			{
-				data.vertices.push_back({ a[i], { 0.0f, 0.0f }, colorA });
-				data.vertices.push_back({ b[i], { 0.0f, 0.0f }, colorB });
+				addVertex(data, a[i], colorsA[i]);
+				addVertex(data, b[i], colorsB[i]);
 			}
 
 			for (int i = 0; i < count; ++i)
@@ -101,26 +173,151 @@ namespace orbis::detail
 			const float scaled = std::ceil(radius * 0.5f);
 			return static_cast<int>(std::clamp(scaled, 8.0f, 128.0f));
 		}
+
+		template <typename ColorAt>
+		void addRoundedRectFillImpl(DrawData& data, Rect rect, float rounding, ColorAt colorAt)
+		{
+			const float smallest = std::min(rect.width, rect.height);
+			const float half = std::min(smallest, kAaSize) * 0.5f;
+			const int cornerSegments = roundedRectSegments(rounding + half);
+			const CornerTable table = makeCornerTable(cornerSegments);
+
+			PathBuffer contour;
+			PathBuffer fringe;
+			const int count = buildRoundedRectPath(
+				{ rect.x + half, rect.y + half, rect.width - half * 2.0f, rect.height - half * 2.0f },
+				rounding - half,
+				table,
+				cornerSegments,
+				contour);
+			buildRoundedRectPath(
+				{ rect.x - half, rect.y - half, rect.width + half * 2.0f, rect.height + half * 2.0f },
+				rounding + half,
+				table,
+				cornerSegments,
+				fringe);
+
+			ColorBuffer contourColors;
+			ColorBuffer fringeColors;
+			for (int i = 0; i < count; ++i)
+			{
+				contourColors[i] = colorAt(contour[i]);
+				fringeColors[i] = contourColors[i] & 0x00FFFFFFu;
+			}
+
+			const Vec2 center{ rect.x + rect.width * 0.5f, rect.y + rect.height * 0.5f };
+			const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
+			addVertex(data, center, colorAt(center));
+
+			for (int i = 0; i < count; ++i)
+			{
+				addVertex(data, contour[i], contourColors[i]);
+			}
+
+			for (int i = 0; i < count; ++i)
+			{
+				const int next = i + 1 == count ? 0 : i + 1;
+				addTriangle(data, baseVertex, baseVertex + 1 + static_cast<std::uint32_t>(i),
+					baseVertex + 1 + static_cast<std::uint32_t>(next));
+			}
+
+			addStrip(data, contour, contourColors, fringe, fringeColors, count);
+		}
+
+		template <typename ColorAt>
+		void addRoundedRectStrokeImpl(DrawData& data, Rect rect, float rounding, float thickness, ColorAt colorAt)
+		{
+			const float smallest = std::min(rect.width, rect.height);
+			const float half = std::min(smallest, kAaSize) * 0.5f;
+			const int cornerSegments = roundedRectSegments(rounding + half);
+			const float maxInset = smallest * 0.5f;
+			const float width = std::max(thickness, kAaSize);
+			const float innerOpaqueInset = width - half;
+			const float innerFeatherInset = std::min(width + half, maxInset);
+			const CornerTable table = makeCornerTable(cornerSegments);
+
+			PathBuffer outerFringe;
+			PathBuffer outer;
+			PathBuffer inner;
+			PathBuffer innerFringe;
+
+			const int count = buildRoundedRectPath(
+				{ rect.x - half, rect.y - half, rect.width + half * 2.0f, rect.height + half * 2.0f },
+				rounding + half,
+				table,
+				cornerSegments,
+				outerFringe);
+			buildRoundedRectPath(
+				{ rect.x + half, rect.y + half, rect.width - half * 2.0f, rect.height - half * 2.0f },
+				std::max(rounding - half, 0.0f),
+				table,
+				cornerSegments,
+				outer);
+			buildRoundedRectPath(
+				{
+					rect.x + innerOpaqueInset,
+					rect.y + innerOpaqueInset,
+					rect.width - innerOpaqueInset * 2.0f,
+					rect.height - innerOpaqueInset * 2.0f
+				},
+				std::max(rounding - innerOpaqueInset, 0.0f),
+				table,
+				cornerSegments,
+				inner);
+			buildRoundedRectPath(
+				{
+					rect.x + innerFeatherInset,
+					rect.y + innerFeatherInset,
+					rect.width - innerFeatherInset * 2.0f,
+					rect.height - innerFeatherInset * 2.0f
+				},
+				std::max(rounding - innerFeatherInset, 0.0f),
+				table,
+				cornerSegments,
+				innerFringe);
+
+			ColorBuffer outerFringeColors;
+			ColorBuffer outerColors;
+			ColorBuffer innerColors;
+			ColorBuffer innerFringeColors;
+			for (int i = 0; i < count; ++i)
+			{
+				const std::uint32_t outerColor = colorAt(outer[i]);
+				const std::uint32_t innerColor = colorAt(inner[i]);
+				outerColors[i] = outerColor;
+				outerFringeColors[i] = outerColor & 0x00FFFFFFu;
+				innerColors[i] = innerColor;
+				innerFringeColors[i] = innerColor & 0x00FFFFFFu;
+			}
+
+			addStrip(data, outerFringe, outerFringeColors, outer, outerColors, count);
+			addStrip(data, outer, outerColors, inner, innerColors, count);
+			addStrip(data, inner, innerColors, innerFringe, innerFringeColors, count);
+		}
 	}
 
 	void addQuad(DrawData& data, Rect rect, std::uint32_t color)
 	{
-		const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
-		const float left = rect.x;
-		const float top = rect.y;
-		const float right = rect.right();
-		const float bottom = rect.bottom();
-
-		data.vertices.push_back({ { left, top }, { 0.0f, 0.0f }, color });
-		data.vertices.push_back({ { right, top }, { 1.0f, 0.0f }, color });
-		data.vertices.push_back({ { right, bottom }, { 1.0f, 1.0f }, color });
-		data.vertices.push_back({ { left, bottom }, { 0.0f, 1.0f }, color });
-
-		addTriangle(data, baseVertex + 0, baseVertex + 1, baseVertex + 2);
-		addTriangle(data, baseVertex + 0, baseVertex + 2, baseVertex + 3);
+		addQuad(data, rect, color, color, color, color);
 	}
 
-	void addSegment(DrawData& data, Vec2 from, Vec2 to, std::uint32_t color, float halfThickness)
+	void addQuad(DrawData& data, Rect rect, const Gradient& gradient)
+	{
+		const PackedGradient packed = packGradient(gradient);
+		addQuad(data, rect, packed.topLeft, packed.topRight, packed.bottomRight, packed.bottomLeft);
+	}
+
+	void addGradientQuad(DrawData& data, Rect bounds, const Gradient& gradient, Rect quad)
+	{
+		const PackedGradient packed = packGradient(gradient);
+		const std::uint32_t topLeft = sampleGradient(packed, bounds, { quad.x, quad.y });
+		const std::uint32_t topRight = sampleGradient(packed, bounds, { quad.right(), quad.y });
+		const std::uint32_t bottomRight = sampleGradient(packed, bounds, { quad.right(), quad.bottom() });
+		const std::uint32_t bottomLeft = sampleGradient(packed, bounds, { quad.x, quad.bottom() });
+		addQuad(data, quad, topLeft, topRight, bottomRight, bottomLeft);
+	}
+
+	void addSegment(DrawData& data, Vec2 from, Vec2 to, std::uint32_t fromColor, std::uint32_t toColor, float halfThickness)
 	{
 		const float dx = to.x - from.x;
 		const float dy = to.y - from.y;
@@ -129,30 +326,27 @@ namespace orbis::detail
 			return;
 
 		const float thickness = halfThickness * 2.0f;
-		const std::uint32_t effectiveColor = scaleThicknessAlpha(color, thickness);
+		fromColor = scaleThicknessAlpha(fromColor, thickness);
+		toColor = scaleThicknessAlpha(toColor, thickness);
 		const float scale = 1.0f / std::sqrt(lengthSq);
 		const float nx = -dy * scale;
 		const float ny = dx * scale;
 		const float coreOffset = std::max(halfThickness - kAaSize * 0.5f, 0.0f);
 		const float outerOffset = halfThickness + kAaSize * 0.5f;
 		const float offsets[4] = { outerOffset, coreOffset, -coreOffset, -outerOffset };
-		const std::uint32_t transparent = effectiveColor & 0x00FFFFFFu;
-		const std::uint32_t colors[4] = { transparent, effectiveColor, effectiveColor, transparent };
+		const std::uint32_t fromColors[4] = {
+			fromColor & 0x00FFFFFFu, fromColor, fromColor, fromColor & 0x00FFFFFFu
+		};
+		const std::uint32_t toColors[4] = {
+			toColor & 0x00FFFFFFu, toColor, toColor, toColor & 0x00FFFFFFu
+		};
 		const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
 
 		for (int lane = 0; lane < 4; ++lane)
 		{
 			const float offset = offsets[lane];
-			data.vertices.push_back({
-				{ from.x + nx * offset, from.y + ny * offset },
-				{ 0.0f, 0.0f },
-				colors[lane]
-			});
-			data.vertices.push_back({
-				{ to.x + nx * offset, to.y + ny * offset },
-				{ 1.0f, 0.0f },
-				colors[lane]
-			});
+			addVertex(data, { from.x + nx * offset, from.y + ny * offset }, fromColors[lane]);
+			addVertex(data, { to.x + nx * offset, to.y + ny * offset }, toColors[lane]);
 		}
 
 		for (int lane = 0; lane < 3; ++lane)
@@ -168,129 +362,54 @@ namespace orbis::detail
 
 	void addRoundedRectFill(DrawData& data, Rect rect, float rounding, std::uint32_t color)
 	{
-		const float smallest = std::min(rect.width, rect.height);
-		const float half = std::min(smallest, kAaSize) * 0.5f;
-		const int cornerSegments = roundedRectSegments(rounding + half);
-		const CornerTable table = makeCornerTable(cornerSegments);
-
-		PathBuffer contour;
-		PathBuffer fringe;
-		const int count = buildRoundedRectPath(
-			{ rect.x + half, rect.y + half, rect.width - half * 2.0f, rect.height - half * 2.0f },
-			rounding - half,
-			table,
-			cornerSegments,
-			contour);
-		buildRoundedRectPath(
-			{ rect.x - half, rect.y - half, rect.width + half * 2.0f, rect.height + half * 2.0f },
-			rounding + half,
-			table,
-			cornerSegments,
-			fringe);
-
-		const Vec2 center{ rect.x + rect.width * 0.5f, rect.y + rect.height * 0.5f };
-		const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
-		data.vertices.push_back({ center, { 0.5f, 0.5f }, color });
-
-		const float invWidth = 1.0f / rect.width;
-		const float invHeight = 1.0f / rect.height;
-		for (int i = 0; i < count; ++i)
+		addRoundedRectFillImpl(data, rect, rounding, [color](Vec2)
 		{
-			const Vec2 point = contour[i];
-			data.vertices.push_back({
-				point,
-				{ (point.x - rect.x) * invWidth, (point.y - rect.y) * invHeight },
-				color
-			});
-		}
+			return color;
+		});
+	}
 
-		for (int i = 0; i < count; ++i)
+	void addRoundedRectFill(DrawData& data, Rect rect, float rounding, const Gradient& gradient)
+	{
+		const PackedGradient packed = packGradient(gradient);
+		addRoundedRectFillImpl(data, rect, rounding, [&](Vec2 point)
 		{
-			const int next = i + 1 == count ? 0 : i + 1;
-			addTriangle(data, baseVertex, baseVertex + 1 + static_cast<std::uint32_t>(i),
-				baseVertex + 1 + static_cast<std::uint32_t>(next));
-		}
-
-		addStrip(data, contour, color, fringe, color & 0x00FFFFFFu, count);
+			return sampleGradient(packed, rect, point);
+		});
 	}
 
 	void addRoundedRectStroke(DrawData& data, Rect rect, float rounding, float thickness, std::uint32_t color)
 	{
-		const float smallest = std::min(rect.width, rect.height);
-		const float half = std::min(smallest, kAaSize) * 0.5f;
-		const int cornerSegments = roundedRectSegments(rounding + half);
-		const float maxInset = smallest * 0.5f;
-		const float width = std::max(thickness, kAaSize);
-		const float innerOpaqueInset = width - half;
-		const float innerFeatherInset = std::min(width + half, maxInset);
-		const CornerTable table = makeCornerTable(cornerSegments);
-
-		PathBuffer outerFringe;
-		PathBuffer outer;
-		PathBuffer inner;
-		PathBuffer innerFringe;
-
-		const int count = buildRoundedRectPath(
-			{ rect.x - half, rect.y - half, rect.width + half * 2.0f, rect.height + half * 2.0f },
-			rounding + half,
-			table,
-			cornerSegments,
-			outerFringe);
-		buildRoundedRectPath(
-			{ rect.x + half, rect.y + half, rect.width - half * 2.0f, rect.height - half * 2.0f },
-			std::max(rounding - half, 0.0f),
-			table,
-			cornerSegments,
-			outer);
-		buildRoundedRectPath(
-			{
-				rect.x + innerOpaqueInset,
-				rect.y + innerOpaqueInset,
-				rect.width - innerOpaqueInset * 2.0f,
-				rect.height - innerOpaqueInset * 2.0f
-			},
-			std::max(rounding - innerOpaqueInset, 0.0f),
-			table,
-			cornerSegments,
-			inner);
-		buildRoundedRectPath(
-			{
-				rect.x + innerFeatherInset,
-				rect.y + innerFeatherInset,
-				rect.width - innerFeatherInset * 2.0f,
-				rect.height - innerFeatherInset * 2.0f
-			},
-			std::max(rounding - innerFeatherInset, 0.0f),
-			table,
-			cornerSegments,
-			innerFringe);
-
-		color = scaleThicknessAlpha(color, thickness);
-		const std::uint32_t transparent = color & 0x00FFFFFFu;
-		addStrip(data, outerFringe, transparent, outer, color, count);
-		addStrip(data, outer, color, inner, color, count);
-		addStrip(data, inner, color, innerFringe, transparent, count);
+		const std::uint32_t effectiveColor = scaleThicknessAlpha(color, thickness);
+		addRoundedRectStrokeImpl(data, rect, rounding, thickness, [effectiveColor](Vec2)
+		{
+			return effectiveColor;
+		});
 	}
 
-	void addFillCircle(DrawData& data, Vec2 center, float radius, std::uint32_t color)
+	void addRoundedRectStroke(DrawData& data, Rect rect, float rounding, float thickness, const Gradient& gradient)
+	{
+		const PackedGradient packed = packGradient(gradient);
+		addRoundedRectStrokeImpl(data, rect, rounding, thickness, [&](Vec2 point)
+		{
+			return scaleThicknessAlpha(sampleGradient(packed, rect, point), thickness);
+		});
+	}
+
+	void addFillCircle(DrawData& data, Vec2 center, float radius, std::uint32_t innerColor, std::uint32_t outerColor)
 	{
 		const int segments = arcSegments(radius);
 		const float solidRadius = std::max(radius - kAaSize * 0.5f, 0.0f);
 		const float outerRadius = radius + kAaSize * 0.5f;
-		const std::uint32_t transparent = color & 0x00FFFFFFu;
+		const std::uint32_t transparent = outerColor & 0x00FFFFFFu;
 		const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
-		data.vertices.push_back({ center, { 0.5f, 0.5f }, color });
+		addVertex(data, center, innerColor);
 
 		for (int i = 0; i < segments; ++i)
 		{
 			const float angle = kPi * 2.0f * static_cast<float>(i) / static_cast<float>(segments);
 			const float c = std::cos(angle);
 			const float s = std::sin(angle);
-			data.vertices.push_back({
-				{ center.x + c * solidRadius, center.y + s * solidRadius },
-				{ 0.5f + c * 0.5f, 0.5f + s * 0.5f },
-				color
-			});
+			addVertex(data, { center.x + c * solidRadius, center.y + s * solidRadius }, outerColor);
 		}
 
 		for (int i = 0; i < segments; ++i)
@@ -298,11 +417,7 @@ namespace orbis::detail
 			const float angle = kPi * 2.0f * static_cast<float>(i) / static_cast<float>(segments);
 			const float c = std::cos(angle);
 			const float s = std::sin(angle);
-			data.vertices.push_back({
-				{ center.x + c * outerRadius, center.y + s * outerRadius },
-				{ 0.5f + c * 0.5f, 0.5f + s * 0.5f },
-				transparent
-			});
+			addVertex(data, { center.x + c * outerRadius, center.y + s * outerRadius }, transparent);
 		}
 
 		const auto contourBase = baseVertex + 1;
@@ -320,17 +435,20 @@ namespace orbis::detail
 		}
 	}
 
-	void addStrokeCircle(DrawData& data, Vec2 center, float radius, float thickness, std::uint32_t color)
+	void addStrokeCircle(DrawData& data, Vec2 center, float radius, float thickness,
+		std::uint32_t innerColor, std::uint32_t outerColor)
 	{
 		const int segments = arcSegments(radius);
-		const std::uint32_t effectiveColor = scaleThicknessAlpha(color, thickness);
+		const std::uint32_t inner = scaleThicknessAlpha(innerColor, thickness);
+		const std::uint32_t outer = scaleThicknessAlpha(outerColor, thickness);
 		const float halfThickness = thickness * 0.5f;
 		const float coreHalf = std::max(halfThickness - kAaSize * 0.5f, 0.0f);
 		const float outerRadius = radius + coreHalf;
 		const float innerRadius = std::max(radius - coreHalf, 0.0f);
 		const float outerFeather = radius + halfThickness + kAaSize * 0.5f;
 		const float innerFeather = std::max(radius - halfThickness - kAaSize * 0.5f, 0.0f);
-		const std::uint32_t transparent = effectiveColor & 0x00FFFFFFu;
+		const std::uint32_t outerTransparent = outer & 0x00FFFFFFu;
+		const std::uint32_t innerTransparent = inner & 0x00FFFFFFu;
 		const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
 
 		for (int i = 0; i < segments; ++i)
@@ -338,11 +456,10 @@ namespace orbis::detail
 			const float angle = kPi * 2.0f * static_cast<float>(i) / static_cast<float>(segments);
 			const float c = std::cos(angle);
 			const float s = std::sin(angle);
-			const Vec2 uv{ 0.5f + c * 0.5f, 0.5f + s * 0.5f };
-			data.vertices.push_back({ { center.x + c * outerFeather, center.y + s * outerFeather }, uv, transparent });
-			data.vertices.push_back({ { center.x + c * outerRadius, center.y + s * outerRadius }, uv, effectiveColor });
-			data.vertices.push_back({ { center.x + c * innerRadius, center.y + s * innerRadius }, uv, effectiveColor });
-			data.vertices.push_back({ { center.x + c * innerFeather, center.y + s * innerFeather }, uv, transparent });
+			addVertex(data, { center.x + c * outerFeather, center.y + s * outerFeather }, outerTransparent);
+			addVertex(data, { center.x + c * outerRadius, center.y + s * outerRadius }, outer);
+			addVertex(data, { center.x + c * innerRadius, center.y + s * innerRadius }, inner);
+			addVertex(data, { center.x + c * innerFeather, center.y + s * innerFeather }, innerTransparent);
 		}
 
 		for (int i = 0; i < segments; ++i)

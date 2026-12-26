@@ -53,6 +53,20 @@ namespace orbis
 		});
 	}
 
+	void Context::fillRect(Rect rect, const Gradient& gradient, float rounding)
+	{
+		if (rect.width <= 0.0f || rect.height <= 0.0f)
+			return;
+
+		impl->submit([&](DrawData& data)
+		{
+			if (rounding <= 0.0f)
+				detail::addQuad(data, rect, gradient);
+			else
+				detail::addRoundedRectFill(data, rect, rounding, gradient);
+		});
+	}
+
 	void Context::strokeRect(Rect rect, Color color, float thickness, float rounding)
 	{
 		if (rect.width <= 0.0f || rect.height <= 0.0f || thickness <= 0.0f)
@@ -82,26 +96,69 @@ namespace orbis
 		});
 	}
 
+	void Context::strokeRect(Rect rect, const Gradient& gradient, float thickness, float rounding)
+	{
+		if (rect.width <= 0.0f || rect.height <= 0.0f || thickness <= 0.0f)
+			return;
+
+		if (thickness * 2.0f >= rect.width || thickness * 2.0f >= rect.height)
+		{
+			fillRect(rect, gradient, rounding);
+			return;
+		}
+
+		impl->submit([&](DrawData& data)
+		{
+			if (rounding <= 0.0f)
+			{
+				const float innerHeight = rect.height - thickness * 2.0f;
+				detail::addGradientQuad(data, rect, gradient, { rect.x, rect.y, rect.width, thickness });
+				detail::addGradientQuad(data, rect, gradient, { rect.x, rect.bottom() - thickness, rect.width, thickness });
+				detail::addGradientQuad(data, rect, gradient, { rect.x, rect.y + thickness, thickness, innerHeight });
+				detail::addGradientQuad(data, rect, gradient, { rect.right() - thickness, rect.y + thickness, thickness, innerHeight });
+			}
+			else
+			{
+				detail::addRoundedRectStroke(data, rect, rounding, thickness, gradient);
+			}
+		});
+	}
+
 	void Context::line(Vec2 from, Vec2 to, Color color, float thickness)
+	{
+		line(from, to, color, color, thickness);
+	}
+
+	void Context::line(Vec2 from, Vec2 to, Color fromColor, Color toColor, float thickness)
 	{
 		impl->submit([&](DrawData& data)
 		{
-			detail::addSegment(data, from, to, color.packed(), thickness * 0.5f);
+			detail::addSegment(data, from, to, fromColor.packed(), toColor.packed(), thickness * 0.5f);
 		});
 	}
 
 	void Context::fillCircle(Vec2 center, float radius, Color color)
+	{
+		fillCircle(center, radius, color, color);
+	}
+
+	void Context::fillCircle(Vec2 center, float radius, Color innerColor, Color outerColor)
 	{
 		if (radius <= 0.0f)
 			return;
 
 		impl->submit([&](DrawData& data)
 		{
-			detail::addFillCircle(data, center, radius, color.packed());
+			detail::addFillCircle(data, center, radius, innerColor.packed(), outerColor.packed());
 		});
 	}
 
 	void Context::strokeCircle(Vec2 center, float radius, Color color, float thickness)
+	{
+		strokeCircle(center, radius, color, color, thickness);
+	}
+
+	void Context::strokeCircle(Vec2 center, float radius, Color innerColor, Color outerColor, float thickness)
 	{
 		if (radius <= 0.0f || thickness <= 0.0f)
 			return;
@@ -109,13 +166,13 @@ namespace orbis
 		const float halfThickness = thickness * 0.5f;
 		if (halfThickness >= radius)
 		{
-			fillCircle(center, radius + halfThickness, color);
+			fillCircle(center, radius + halfThickness, innerColor, outerColor);
 			return;
 		}
 
 		impl->submit([&](DrawData& data)
 		{
-			detail::addStrokeCircle(data, center, radius, thickness, color.packed());
+			detail::addStrokeCircle(data, center, radius, thickness, innerColor.packed(), outerColor.packed());
 		});
 	}
 

@@ -176,6 +176,21 @@ int main()
 	UpdateWindow(window);
 
 	constexpr float clearColor[] = { 0.45f, 0.55f, 0.60f, 1.00f };
+
+	const orbis::Gradient rainbow{
+		.topLeft = orbis::Color::hex(0xFF3B30),
+		.topRight = orbis::Color::hex(0xFFCC00),
+		.bottomRight = orbis::Color::hex(0x00C7FF),
+		.bottomLeft = orbis::Color::hex(0x5856D6)
+	};
+
+	const orbis::Gradient fade{
+	.topLeft = orbis::Color::hex(0x7B8FCB, 1.0f),
+	.topRight = orbis::Color::hex(0x7B8FCB, 0.0f), 
+	.bottomRight = orbis::Color::hex(0x7B8FCB, 0.0f),
+	.bottomLeft = orbis::Color::hex(0x7B8FCB, 1.0f)  
+	};
+
 	int exitCode = 0;
 	bool running = true;
 
@@ -201,15 +216,18 @@ int main()
 		platform.newFrame();
 		ui.newFrame();
 
-		ui.fillRect({ 100.0f, 100.0f, 100.0f, 100.0f }, orbis::Color::hex(0xFF0000));
-		ui.strokeRect({ 224.0f, 100.0f, 100.0f, 100.0f }, orbis::Color::hex(0xFF0000), 2.0f);
-		ui.line({ 100.0f, 250.0f }, { 324.0f, 300.0f }, orbis::Color::hex(0xFF0000), 3.0f);
+		ui.fillRect({ 100.0f, 100.0f, 100.0f, 100.0f }, orbis::Color::hex(0x00CC88));
+		ui.strokeRect({ 224.0f, 100.0f, 100.0f, 100.0f }, orbis::Color::hex(0xFFFFFF), 3.0f);
+		ui.fillCircle({ 398.0f, 150.0f }, 50.0f, orbis::Color::hex(0x00CC88));
+		ui.strokeCircle({ 522.0f, 150.0f }, 50.0f, orbis::Color::hex(0xFFFFFF), 3.0f);
 
-		ui.fillCircle({ 500.0f, 180.0f }, 60.0f, orbis::Color::hex(0x00AAFF));
-		ui.strokeCircle({ 660.0f, 180.0f }, 60.0f, orbis::Color::hex(0xFFAA00), 4.0f);
+		ui.fillRect({ 100.0f, 224.0f, 160.0f, 100.0f }, orbis::Color::hex(0x00CC88), 20.0f);
+		ui.strokeRect({ 284.0f, 224.0f, 160.0f, 100.0f }, orbis::Color::hex(0xFFFFFF), 4.0f, 20.0f);
+		ui.fillRect({ 468.0f, 224.0f, 180.0f, 100.0f }, rainbow, 24.0f);
 
-		ui.fillRect({ 480.0f, 340.0f, 160.0f, 100.0f }, orbis::Color::hex(0x00CC88), 20.0f);
-		ui.strokeRect({ 680.0f, 340.0f, 160.0f, 100.0f }, orbis::Color::hex(0xFFFFFF), 4.0f, 20.0f);
+		ui.fillRect({ 100.0f, 348.0f, 180.0f, 100.0f }, fade, 24.0f);
+		ui.line({ 304.0f, 398.0f }, { 528.0f, 398.0f }, orbis::Color::hex(0xFF0000), 2.0f);
+
 
 		ui.render();
 
