@@ -134,6 +134,43 @@ namespace orbis
 		}
 	};
 
+	struct Theme
+	{
+		struct Colors
+		{
+			Color background;
+			Color window;
+			Color child;
+			Color text;
+			Color textDisabled;
+			Color border;
+			Color button;
+			Color buttonHovered;
+			Color buttonActive;
+			Color accent;
+		};
+
+		struct Rounding
+		{
+			float window = 0.0f;
+			float child = 0.0f;
+			float frame = 0.0f;
+			float popup = 0.0f;
+		};
+
+		struct Spacing
+		{
+			Vec2 itemSpacing{ 8.0f, 6.0f };
+			Vec2 windowPadding{ 12.0f, 12.0f };
+			Vec2 framePadding{ 8.0f, 4.0f };
+			float indent = 20.0f;
+		};
+
+		Colors colors;
+		Rounding rounding;
+		Spacing spacing;
+	};
+
 	struct DrawData
 	{
 		Vec2 displaySize;
