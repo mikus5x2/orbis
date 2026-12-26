@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 
 namespace orbis
 {
@@ -131,5 +132,30 @@ namespace orbis
 				alpha
 			};
 		}
+	};
+
+	struct DrawData
+	{
+		Vec2 displaySize;
+	};
+
+	class Context
+	{
+	public:
+		Context();
+		~Context();
+
+		void newFrame();
+		void render();
+		const DrawData& drawData() const noexcept;
+
+		Context(const Context&) = delete;
+		Context& operator=(const Context&) = delete;
+		Context(Context&&) = delete;
+		Context& operator=(Context&&) = delete;
+
+	private:
+		struct Impl;
+		std::unique_ptr<Impl> impl;
 	};
 }
