@@ -2,6 +2,8 @@
 #include <Windows.h>
 #include <d3d11.h>
 #include <wrl/client.h>
+#include "../../orbis.h"
+#include "../../backends/orbis_impl_win32.h"
 
 #pragma comment(lib, "d3d11.lib")
 
@@ -15,6 +17,12 @@ namespace
 		ComPtr<ID3D11DeviceContext> context;
 		ComPtr<IDXGISwapChain> swapChain;
 		ComPtr<ID3D11RenderTargetView> renderTargetView;
+	};
+
+	struct AppState
+	{
+		D3D11Context d3d;
+		orbis::Win32Backend* platform = nullptr;
 	};
 
 	bool CreateRenderTargetView(D3D11Context& context)
@@ -51,12 +59,14 @@ namespace
 			SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(createStruct->lpCreateParams));
 		}
 
-		auto* d3d = reinterpret_cast<D3D11Context*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+		auto* state = reinterpret_cast<AppState*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+		if (state && state->platform && state->platform->handleMessage(message, wParam, lParam))
+			return 0;
 
 		switch (message)
 		{
 		case WM_SIZE:
-			if (d3d && wParam != SIZE_MINIMIZED && !ResizeSwapChain(*d3d, LOWORD(lParam), HIWORD(lParam)))
+			if (state && wParam != SIZE_MINIMIZED && !ResizeSwapChain(state->d3d, LOWORD(lParam), HIWORD(lParam)))
 				PostQuitMessage(1);
 			return 0;
 		case WM_DESTROY:
@@ -141,13 +151,20 @@ namespace
 
 int main()
 {
-	D3D11Context d3d{};
+	orbis::Win32Backend::enableDpiAwareness();
+
+	orbis::Context ui;
+	AppState state{};
+
 	HINSTANCE instance = GetModuleHandleW(nullptr);
-	HWND window = CreateMainWindow(instance, &d3d);
+	HWND window = CreateMainWindow(instance, &state);
 	if (!window)
 		return 1;
 
-	if (!CreateD3D11Context(window, d3d) || !CreateRenderTargetView(d3d))
+	orbis::Win32Backend platform(ui, window);
+	state.platform = &platform;
+
+	if (!CreateD3D11Context(window, state.d3d) || !CreateRenderTargetView(state.d3d))
 		return 1;
 
 	ShowWindow(window, SW_SHOWDEFAULT);
@@ -176,10 +193,11 @@ int main()
 		if (!running)
 			break;
 
-		d3d.context->OMSetRenderTargets(1, d3d.renderTargetView.GetAddressOf(), nullptr);
-		d3d.context->ClearRenderTargetView(d3d.renderTargetView.Get(), clearColor);
+		platform.newFrame();
+		state.d3d.context->OMSetRenderTargets(1, state.d3d.renderTargetView.GetAddressOf(), nullptr);
+		state.d3d.context->ClearRenderTargetView(state.d3d.renderTargetView.Get(), clearColor);
 
-		if (FAILED(d3d.swapChain->Present(1, 0)))
+		if (FAILED(state.d3d.swapChain->Present(1, 0)))
 		{
 			exitCode = 1;
 			break;

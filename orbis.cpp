@@ -5,6 +5,8 @@ namespace orbis
 	struct Context::Impl
 	{
 		DrawData data;
+		Vec2 displaySize;
+		float scale = 1.0f;
 	};
 
 	Context::Context()
@@ -16,15 +18,31 @@ namespace orbis
 
 	void Context::newFrame()
 	{
-		impl->data = {};
+		impl->data = { .displaySize = impl->displaySize };
 	}
 
 	void Context::render()
 	{
 	}
 
+	void Context::setDisplaySize(Vec2 size) noexcept
+	{
+		impl->displaySize = size;
+		impl->data.displaySize = size;
+	}
+
 	const DrawData& Context::drawData() const noexcept
 	{
 		return impl->data;
+	}
+
+	float Context::scale() const noexcept
+	{
+		return impl->scale;
+	}
+
+	void Context::setScale(float value) noexcept
+	{
+		impl->scale = value;
 	}
 }

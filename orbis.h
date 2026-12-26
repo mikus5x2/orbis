@@ -184,7 +184,10 @@ namespace orbis
 
 		void newFrame();
 		void render();
+		void setDisplaySize(Vec2 size) noexcept;
 		const DrawData& drawData() const noexcept;
+		float scale() const noexcept;
+		void setScale(float value) noexcept;
 
 		Context(const Context&) = delete;
 		Context& operator=(const Context&) = delete;

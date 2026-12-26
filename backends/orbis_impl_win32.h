@@ -1,0 +1,34 @@
+#pragma once
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include <Windows.h>
+#include "../orbis.h"
+
+namespace orbis
+{
+	class Win32Backend
+	{
+	public:
+		static void enableDpiAwareness() noexcept;
+
+		Win32Backend(Context& context, HWND window);
+		~Win32Backend();
+
+		Win32Backend(const Win32Backend&) = delete;
+		Win32Backend& operator=(const Win32Backend&) = delete;
+
+		void newFrame();
+		bool handleMessage(UINT message, WPARAM wParam, LPARAM lParam);
+
+	private:
+		Context* context = nullptr;
+		HWND hwnd = nullptr;
+	};
+}
