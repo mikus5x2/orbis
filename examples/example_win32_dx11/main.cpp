@@ -14,6 +14,7 @@ namespace
 		ComPtr<ID3D11Device> device;
 		ComPtr<ID3D11DeviceContext> context;
 		ComPtr<IDXGISwapChain> swapChain;
+		ComPtr<ID3D11RenderTargetView> renderTargetView;
 	};
 
 	LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
@@ -98,6 +99,18 @@ namespace
 #endif
 		return SUCCEEDED(result);
 	}
+
+	bool CreateRenderTargetView(D3D11Context& context)
+	{
+		ComPtr<ID3D11Texture2D> backBuffer;
+		if (FAILED(context.swapChain->GetBuffer(0, IID_PPV_ARGS(backBuffer.ReleaseAndGetAddressOf()))))
+			return false;
+
+		return SUCCEEDED(context.device->CreateRenderTargetView(
+			backBuffer.Get(),
+			nullptr,
+			context.renderTargetView.ReleaseAndGetAddressOf()));
+	}
 }
 
 int main()
@@ -108,19 +121,39 @@ int main()
 		return 1;
 
 	D3D11Context d3d{};
-	if (!CreateD3D11Context(window, d3d))
+	if (!CreateD3D11Context(window, d3d) || !CreateRenderTargetView(d3d))
 		return 1;
 
 	ShowWindow(window, SW_SHOWDEFAULT);
 	UpdateWindow(window);
 
-	MSG message{};
-	BOOL result = 0;
-	while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0) // nothing to draw = cpu on idle
+	constexpr float clearColor[] = { 0.45f, 0.55f, 0.60f, 1.00f };
+	int exitCode = 0;
+	bool running = true;
+
+	while (running)
 	{
-		TranslateMessage(&message);
-		DispatchMessageW(&message);
+		MSG message{};
+		while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
+		{
+			if (message.message == WM_QUIT)
+			{
+				exitCode = static_cast<int>(message.wParam);
+				running = false;
+				break;
+			}
+
+			TranslateMessage(&message);
+			DispatchMessageW(&message);
+		}
+
+		if (!running)
+			break;
+
+		d3d.context->OMSetRenderTargets(1, d3d.renderTargetView.GetAddressOf(), nullptr);
+		d3d.context->ClearRenderTargetView(d3d.renderTargetView.Get(), clearColor);
+		d3d.swapChain->Present(1, 0);
 	}
 
-	return result == -1 ? 1 : static_cast<int>(message.wParam);
+	return exitCode;
 }
