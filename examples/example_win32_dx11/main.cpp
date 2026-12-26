@@ -4,6 +4,7 @@
 #include <wrl/client.h>
 #include "../../orbis.h"
 #include "../../backends/orbis_impl_win32.h"
+#include "../../backends/orbis_impl_dx11.h"
 
 #pragma comment(lib, "d3d11.lib")
 
@@ -167,6 +168,10 @@ int main()
 	if (!CreateD3D11Context(window, state.d3d) || !CreateRenderTargetView(state.d3d))
 		return 1;
 
+	orbis::D3D11Backend renderer(state.d3d.device.Get(), state.d3d.context.Get());
+	if (!renderer.valid())
+		return 1;
+
 	ShowWindow(window, SW_SHOWDEFAULT);
 	UpdateWindow(window);
 
@@ -194,8 +199,13 @@ int main()
 			break;
 
 		platform.newFrame();
+		ui.newFrame();
+		ui.render();
+
 		state.d3d.context->OMSetRenderTargets(1, state.d3d.renderTargetView.GetAddressOf(), nullptr);
 		state.d3d.context->ClearRenderTargetView(state.d3d.renderTargetView.Get(), clearColor);
+
+		renderer.draw(ui.drawData());
 
 		if (FAILED(state.d3d.swapChain->Present(1, 0)))
 		{
