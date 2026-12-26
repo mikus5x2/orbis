@@ -201,14 +201,8 @@ int main()
 		platform.newFrame();
 		ui.newFrame();
 
-		const orbis::Vec2 displaySize = ui.drawData().displaySize;
-		constexpr orbis::Vec2 rectSize{ 100.0f, 100.0f };
-		ui.fillRect({
-			(displaySize.x - rectSize.x) * 0.5f,
-			(displaySize.y - rectSize.y) * 0.5f,
-			rectSize.x,
-			rectSize.y
-		}, orbis::Color::hex(0xFF0000));
+		ui.fillRect({ 100.0f, 100.0f, 100.0f, 100.0f }, orbis::Color::hex(0xFF0000));
+		ui.strokeRect({ 224.0f, 100.0f, 100.0f, 100.0f }, orbis::Color::hex(0xFF0000), 2.0f);
 
 		ui.render();
 

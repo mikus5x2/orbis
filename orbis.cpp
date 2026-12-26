@@ -2,6 +2,51 @@
 
 namespace orbis
 {
+	namespace
+	{
+		void addQuad(DrawData& data, Rect rect, std::uint32_t color)
+		{
+			const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
+			const float left = rect.x;
+			const float top = rect.y;
+			const float right = rect.right();
+			const float bottom = rect.bottom();
+
+			data.vertices.push_back({ { left, top }, { 0.0f, 0.0f }, color });
+			data.vertices.push_back({ { right, top }, { 1.0f, 0.0f }, color });
+			data.vertices.push_back({ { right, bottom }, { 1.0f, 1.0f }, color });
+			data.vertices.push_back({ { left, bottom }, { 0.0f, 1.0f }, color });
+
+			data.indices.push_back(baseVertex + 0);
+			data.indices.push_back(baseVertex + 1);
+			data.indices.push_back(baseVertex + 2);
+			data.indices.push_back(baseVertex + 0);
+			data.indices.push_back(baseVertex + 2);
+			data.indices.push_back(baseVertex + 3);
+		}
+
+		void addCommand(DrawData& data, Vec2 displaySize, std::uint32_t indexCount)
+		{
+			const Rect clip{ 0.0f, 0.0f, displaySize.x, displaySize.y };
+			const auto offset = static_cast<std::uint32_t>(data.indices.size()) - indexCount;
+
+			if (!data.commands.empty())
+			{
+				auto& last = data.commands.back();
+				if (last.textureId == 0 &&
+					last.clipRect.x == clip.x && last.clipRect.y == clip.y &&
+					last.clipRect.width == clip.width && last.clipRect.height == clip.height)
+				{
+					last.indexCount += indexCount;
+					return;
+				}
+			}
+
+			data.commands.push_back({ .indexOffset = offset, .indexCount = indexCount,
+									  .clipRect = clip, .textureId = 0 });
+		}
+	}
+
 	struct Context::Impl
 	{
 		DrawData data;
@@ -33,34 +78,29 @@ namespace orbis
 		if (rect.width <= 0.0f || rect.height <= 0.0f)
 			return;
 
-		auto& data = impl->data;
-		const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
-		const auto baseIndex = static_cast<std::uint32_t>(data.indices.size());
+		addQuad(impl->data, rect, color.packed());
+		addCommand(impl->data, impl->displaySize, 6);
+	}
+
+	void Context::strokeRect(Rect rect, Color color, float thickness)
+	{
+		if (rect.width <= 0.0f || rect.height <= 0.0f || thickness <= 0.0f)
+			return;
+
+		if (thickness * 2.0f >= rect.width || thickness * 2.0f >= rect.height)
+		{
+			fillRect(rect, color);
+			return;
+		}
+
 		const std::uint32_t packedColor = color.packed();
+		const float innerHeight = rect.height - thickness * 2.0f;
 
-		const float left = rect.x;
-		const float top = rect.y;
-		const float right = rect.right();
-		const float bottom = rect.bottom();
-
-		data.vertices.push_back({ { left, top }, { 0.0f, 0.0f }, packedColor });
-		data.vertices.push_back({ { right, top }, { 1.0f, 0.0f }, packedColor });
-		data.vertices.push_back({ { right, bottom }, { 1.0f, 1.0f }, packedColor });
-		data.vertices.push_back({ { left, bottom }, { 0.0f, 1.0f }, packedColor });
-
-		data.indices.push_back(baseVertex + 0);
-		data.indices.push_back(baseVertex + 1);
-		data.indices.push_back(baseVertex + 2);
-		data.indices.push_back(baseVertex + 0);
-		data.indices.push_back(baseVertex + 2);
-		data.indices.push_back(baseVertex + 3);
-
-		data.commands.push_back({
-			.indexOffset = baseIndex,
-			.indexCount = 6,
-			.clipRect = { 0.0f, 0.0f, impl->displaySize.x, impl->displaySize.y },
-			.textureId = 0
-		});
+		addQuad(impl->data, { rect.x, rect.y, rect.width, thickness }, packedColor);
+		addQuad(impl->data, { rect.x, rect.bottom() - thickness, rect.width, thickness }, packedColor);
+		addQuad(impl->data, { rect.x, rect.y + thickness, thickness, innerHeight }, packedColor);
+		addQuad(impl->data, { rect.right() - thickness, rect.y + thickness, thickness, innerHeight }, packedColor);
+		addCommand(impl->data, impl->displaySize, 24);
 	}
 
 	void Context::setDisplaySize(Vec2 size) noexcept
