@@ -1,0 +1,135 @@
+#pragma once
+
+#include <cstdint>
+
+namespace orbis
+{
+	struct Vec2
+	{
+		float x = 0.0f;
+		float y = 0.0f;
+
+		constexpr Vec2 operator+(Vec2 other) const noexcept { return { x + other.x, y + other.y }; }
+		constexpr Vec2 operator-(Vec2 other) const noexcept { return { x - other.x, y - other.y }; }
+		constexpr Vec2 operator*(Vec2 other) const noexcept { return { x * other.x, y * other.y }; }
+		constexpr Vec2 operator/(Vec2 other) const noexcept { return { x / other.x, y / other.y }; }
+		constexpr Vec2 operator*(float scalar) const noexcept { return { x * scalar, y * scalar }; }
+		constexpr Vec2 operator/(float scalar) const noexcept { return { x / scalar, y / scalar }; }
+
+		constexpr Vec2& operator+=(Vec2 other) noexcept
+		{
+			x += other.x;
+			y += other.y;
+			return *this;
+		}
+
+		constexpr Vec2& operator-=(Vec2 other) noexcept
+		{
+			x -= other.x;
+			y -= other.y;
+			return *this;
+		}
+
+		constexpr Vec2& operator*=(float scalar) noexcept
+		{
+			x *= scalar;
+			y *= scalar;
+			return *this;
+		}
+
+		constexpr bool operator==(const Vec2&) const noexcept = default;
+	};
+
+	constexpr Vec2 operator*(float scalar, Vec2 vector) noexcept { return vector * scalar; }
+
+	struct Vec4
+	{
+		float x = 0.0f;
+		float y = 0.0f;
+		float z = 0.0f;
+		float w = 0.0f;
+
+		constexpr Vec4 operator+(Vec4 other) const noexcept { return { x + other.x, y + other.y, z + other.z, w + other.w }; }
+		constexpr Vec4 operator-(Vec4 other) const noexcept { return { x - other.x, y - other.y, z - other.z, w - other.w }; }
+		constexpr Vec4 operator*(Vec4 other) const noexcept { return { x * other.x, y * other.y, z * other.z, w * other.w }; }
+		constexpr Vec4 operator/(Vec4 other) const noexcept { return { x / other.x, y / other.y, z / other.z, w / other.w }; }
+		constexpr Vec4 operator*(float scalar) const noexcept { return { x * scalar, y * scalar, z * scalar, w * scalar }; }
+		constexpr Vec4 operator/(float scalar) const noexcept { return { x / scalar, y / scalar, z / scalar, w / scalar }; }
+
+		constexpr Vec4& operator+=(Vec4 other) noexcept
+		{
+			x += other.x;
+			y += other.y;
+			z += other.z;
+			w += other.w;
+			return *this;
+		}
+
+		constexpr Vec4& operator-=(Vec4 other) noexcept
+		{
+			x -= other.x;
+			y -= other.y;
+			z -= other.z;
+			w -= other.w;
+			return *this;
+		}
+
+		constexpr Vec4& operator*=(float scalar) noexcept
+		{
+			x *= scalar;
+			y *= scalar;
+			z *= scalar;
+			w *= scalar;
+			return *this;
+		}
+
+		constexpr bool operator==(const Vec4&) const noexcept = default;
+	};
+
+	constexpr Vec4 operator*(float scalar, Vec4 vector) noexcept { return vector * scalar; }
+
+	struct Rect
+	{
+		float x = 0.0f;
+		float y = 0.0f;
+		float width = 0.0f;
+		float height = 0.0f;
+
+		constexpr float right() const noexcept { return x + width; }
+		constexpr float bottom() const noexcept { return y + height; }
+
+		constexpr bool contains(Vec2 point) const noexcept
+		{
+			return point.x >= x && point.y >= y && point.x < right() && point.y < bottom();
+		}
+
+		constexpr Rect intersect(const Rect& other) const noexcept
+		{
+			const float left = x > other.x ? x : other.x;
+			const float top = y > other.y ? y : other.y;
+			const float rightEdge = right() < other.right() ? right() : other.right();
+			const float bottomEdge = bottom() < other.bottom() ? bottom() : other.bottom();
+			const float clippedWidth = rightEdge > left ? rightEdge - left : 0.0f;
+			const float clippedHeight = bottomEdge > top ? bottomEdge - top : 0.0f;
+			return { left, top, clippedWidth, clippedHeight };
+		}
+	};
+
+	struct Color
+	{
+		float r = 0.0f;
+		float g = 0.0f;
+		float b = 0.0f;
+		float a = 1.0f;
+
+		static constexpr Color hex(std::uint32_t rgb, float alpha = 1.0f) noexcept
+		{
+			return {
+				static_cast<float>((rgb >> 16) & 0xFF) / 255.0f,
+				static_cast<float>((rgb >> 8) & 0xFF) / 255.0f,
+				static_cast<float>(rgb & 0xFF) / 255.0f,
+				alpha
+			};
+		}
+	};
+}
