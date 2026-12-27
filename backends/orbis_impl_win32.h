@@ -10,6 +10,7 @@
 
 #include <Windows.h>
 #include <array>
+#include <string>
 #include "../orbis.h"
 
 namespace orbis
@@ -27,6 +28,8 @@ namespace orbis
 
 		void newFrame();
 		bool handleMessage(UINT message, WPARAM wParam, LPARAM lParam);
+		std::string clipboardText() const;
+		bool setClipboardText(std::string_view text) const;
 
 	private:
 		void updateMousePosition(LPARAM lParam);

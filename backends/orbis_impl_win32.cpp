@@ -1,9 +1,42 @@
 #include "orbis_impl_win32.h"
 
+#include <cstring>
+
 namespace orbis
 {
 	namespace
 	{
+		std::wstring widen(std::string_view text)
+		{
+			if (text.empty())
+				return std::wstring(1, L'\0');
+
+			const int length = MultiByteToWideChar(
+				CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+			if (length <= 0)
+				return {};
+
+			std::wstring result(static_cast<std::size_t>(length) + 1, L'\0');
+			MultiByteToWideChar(
+				CP_UTF8, 0, text.data(), static_cast<int>(text.size()), result.data(), length);
+			return result;
+		}
+
+		std::string narrow(const wchar_t* text)
+		{
+			if (!text || !*text)
+				return {};
+
+			const int length = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
+			if (length <= 1)
+				return {};
+
+			std::string result(static_cast<std::size_t>(length), '\0');
+			WideCharToMultiByte(CP_UTF8, 0, text, -1, result.data(), length, nullptr, nullptr);
+			result.resize(static_cast<std::size_t>(length - 1));
+			return result;
+		}
+
 		std::uint8_t mouseButtonMask(MouseButton button) noexcept
 		{
 			switch (button)
@@ -164,6 +197,60 @@ namespace orbis
 	}
 
 	Win32Backend::~Win32Backend() = default;
+
+	std::string Win32Backend::clipboardText() const
+	{
+		if (!OpenClipboard(hwnd))
+			return {};
+
+		std::string text;
+		if (HANDLE handle = GetClipboardData(CF_UNICODETEXT))
+		{
+			const auto* wide = static_cast<const wchar_t*>(GlobalLock(static_cast<HGLOBAL>(handle)));
+			if (wide)
+			{
+				text = narrow(wide);
+				GlobalUnlock(static_cast<HGLOBAL>(handle));
+			}
+		}
+
+		CloseClipboard();
+		return text;
+	}
+
+	bool Win32Backend::setClipboardText(std::string_view text) const
+	{
+		const std::wstring wide = widen(text);
+		if (wide.empty() || !OpenClipboard(hwnd))
+			return false;
+
+		bool success = false;
+		if (EmptyClipboard())
+		{
+			const std::size_t bytes = wide.size() * sizeof(wchar_t);
+			HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
+			if (memory)
+			{
+				void* data = GlobalLock(memory);
+				if (data)
+				{
+					std::memcpy(data, wide.c_str(), bytes);
+					GlobalUnlock(memory);
+					if (SetClipboardData(CF_UNICODETEXT, memory))
+						success = true;
+					else
+						GlobalFree(memory);
+				}
+				else
+				{
+					GlobalFree(memory);
+				}
+			}
+		}
+
+		CloseClipboard();
+		return success;
+	}
 
 	void Win32Backend::newFrame()
 	{
