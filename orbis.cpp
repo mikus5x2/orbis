@@ -134,6 +134,7 @@ namespace orbis
 		std::array<std::uint8_t, kKeyStateCount> pendingKeysReleased{};
 		std::string textInput;
 		std::string pendingTextInput;
+		Cursor cursorShape = Cursor::arrow;
 		std::vector<Rect> clipStack;
 
 		Rect currentClip() const
@@ -189,6 +190,7 @@ namespace orbis
 		impl->pendingKeysReleased.fill(0);
 		impl->textInput.swap(impl->pendingTextInput);
 		impl->pendingTextInput.clear();
+		impl->cursorShape = Cursor::arrow;
 		impl->clipStack.clear();
 		impl->data.displaySize = impl->displaySize;
 		impl->data.vertices.clear();
@@ -521,6 +523,11 @@ namespace orbis
 		return impl->textInput;
 	}
 
+	Cursor Context::cursor() const noexcept
+	{
+		return impl->cursorShape;
+	}
+
 	void Context::setMousePosition(Vec2 position) noexcept
 	{
 		impl->mousePosition = position;
@@ -563,5 +570,10 @@ namespace orbis
 			return;
 
 		appendUtf8(impl->pendingTextInput, codepoint);
+	}
+
+	void Context::setCursor(Cursor cursor) noexcept
+	{
+		impl->cursorShape = cursor;
 	}
 }

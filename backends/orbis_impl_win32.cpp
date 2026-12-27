@@ -165,6 +165,23 @@ namespace orbis
 			}
 		}
 
+		LPCWSTR cursorId(Cursor cursor) noexcept
+		{
+			switch (cursor)
+			{
+			case Cursor::arrow: return IDC_ARROW;
+			case Cursor::text: return IDC_IBEAM;
+			case Cursor::hand: return IDC_HAND;
+			case Cursor::crosshair: return IDC_CROSS;
+			case Cursor::resizeHorizontal: return IDC_SIZEWE;
+			case Cursor::resizeVertical: return IDC_SIZENS;
+			case Cursor::resizeAll: return IDC_SIZEALL;
+			case Cursor::notAllowed: return IDC_NO;
+			case Cursor::wait: return IDC_WAIT;
+			}
+			return IDC_ARROW;
+		}
+
 		WPARAM normalizeVirtualKey(WPARAM virtualKey, LPARAM lParam) noexcept
 		{
 			switch (virtualKey)
@@ -269,6 +286,12 @@ namespace orbis
 
 		context->setMouseWheel(pendingWheel);
 		pendingWheel = 0.0f;
+		applyCursor(context->cursor());
+	}
+
+	void Win32Backend::applyCursor(Cursor cursor) const
+	{
+		SetCursor(LoadCursorW(nullptr, cursorId(cursor)));
 	}
 
 	void Win32Backend::updateMousePosition(LPARAM lParam)
@@ -466,6 +489,13 @@ namespace orbis
 			clearKeys();
 			pendingHighSurrogate = 0;
 			return true;
+		case WM_SETCURSOR:
+			if (LOWORD(lParam) == HTCLIENT)
+			{
+				applyCursor(context ? context->cursor() : Cursor::arrow);
+				return true;
+			}
+			return false;
 		case WM_DPICHANGED:
 		{
 			const auto* suggested = reinterpret_cast<const RECT*>(lParam);

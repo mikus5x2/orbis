@@ -39,6 +39,7 @@ namespace orbis
 		void updateKey(WPARAM virtualKey, LPARAM lParam, bool down);
 		void clearKeys();
 		void handleTextInput(WPARAM wParam);
+		void applyCursor(Cursor cursor) const;
 
 		Context* context = nullptr;
 		HWND hwnd = nullptr;

@@ -127,6 +127,19 @@ namespace orbis
 		numpadMultiply, numpadAdd, numpadSubtract, numpadDecimal, numpadDivide
 	};
 
+	enum class Cursor : std::uint8_t
+	{
+		arrow,
+		text,
+		hand,
+		crosshair,
+		resizeHorizontal,
+		resizeVertical,
+		resizeAll,
+		notAllowed,
+		wait
+	};
+
 	struct Gradient
 	{
 		Color topLeft;
@@ -283,11 +296,13 @@ namespace orbis
 		bool keyPressed(Key key) const noexcept;
 		bool keyReleased(Key key) const noexcept;
 		std::string_view textInput() const noexcept;
+		Cursor cursor() const noexcept;
 		void setMousePosition(Vec2 position) noexcept;
 		void setMouseButtonDown(MouseButton button, bool down) noexcept;
 		void setMouseWheel(float delta) noexcept;
 		void setKeyDown(Key key, bool down) noexcept;
 		void addTextInput(std::uint32_t codepoint);
+		void setCursor(Cursor cursor) noexcept;
 
 		Context(const Context&) = delete;
 		Context& operator=(const Context&) = delete;
