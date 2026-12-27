@@ -291,8 +291,19 @@ int main()
 	bool overlay = false;
 	bool holdSpaceHandled = false;
 
+	orbis::Theme theme{
+		.colors = {
+			.text = orbis::Color::hex(0xFFFFFF),
+			.button = orbis::Color::hex(0x1E1E1E),
+			.buttonHovered = orbis::Color::hex(0x2D2D2D),
+			.buttonActive = orbis::Color::hex(0x4A4A4A)
+		},
+		.rounding = { .frame = 6.0f }
+	};
+
 	int exitCode = 0;
 	bool running = true;
+	bool toggled = false;
 	float wheelTotal = 0.0f;
 
 	while (running)
@@ -347,7 +358,7 @@ int main()
 		}
 
 		ui.fillRect({ 100.0f, 100.0f, 100.0f, 100.0f },
-			hoverCaptureArea ? orbis::Color::hex(0xFF8800) : orbis::Color::hex(0x00CC88));
+			hoverCaptureArea ? orbis::Color::hex(0xFF8800) : toggled ? orbis::Color::hex(0xFFFFFF) : orbis::Color::hex(0x00CC88));
 		ui.strokeRect({ 224.0f, 100.0f, 100.0f, 100.0f }, orbis::Color::hex(0xFFFFFF), 3.0f);
 		ui.fillCircle({ 398.0f, 150.0f }, 50.0f, orbis::Color::hex(0x00CC88));
 		ui.strokeCircle({ 522.0f, 150.0f }, 50.0f, orbis::Color::hex(0xFFFFFF), 3.0f);
@@ -363,7 +374,7 @@ int main()
 
 		orbis::Font& bodyFont = fontAtlas.fonts[0];
 		orbis::Font& iconFont = fontAtlas.fonts[1];
-		ui.text({ 108.0f, 484.0f }, "Orbis text rendering", bodyFont, fontAtlasTexture, orbis::Color::hex(0xFFFFFF));
+		ui.text({ 108.0f, 484.0f }, "orbis text rendering", bodyFont, fontAtlasTexture, orbis::Color::hex(0xFFFFFF));
 		ui.text({ 100.0f, 524.0f }, iconText, iconFont, fontAtlasTexture, orbis::Color::hex(0xFFFFFF));
 
 		char mouseText[64]{};
@@ -394,6 +405,9 @@ int main()
 		char idText[128]{};
 		std::snprintf(idText, sizeof(idText), "id scoped:%llu root:%llu diff:%d", static_cast<unsigned long long>(scoped), static_cast<unsigned long long>(root), scoped != root ? 1 : 0);
 		ui.text({ 100.0f, 736.0f }, idText, bodyFont, fontAtlasTexture, orbis::Color::hex(0xFFCC00));
+
+		if (ui.button({ 680.0f, 480.0f, 140.0f, 36.0f }, "toggle", bodyFont, fontAtlasTexture, theme))
+			toggled = !toggled;
 
 		ui.render();
 

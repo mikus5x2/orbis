@@ -481,6 +481,41 @@ namespace orbis
 		}, texture.id);
 	}
 
+	bool Context::button(Rect rect, std::string_view label, const Font& font, Texture texture, const Theme& theme)
+	{
+		const Id buttonId = id(label);
+		const bool hovered = hitTest(rect) && (activeId() == 0 || activeId() == buttonId);
+
+		if (hovered)
+		{
+			setHoveredId(buttonId);
+			setWantCaptureMouse(true);
+			setCursor(Cursor::hand);
+			if (mouseButtonPressed(MouseButton::left))
+				captureMouse(buttonId);
+		}
+
+		bool clicked = false;
+		if (activeId() == buttonId && mouseButtonReleased(MouseButton::left))
+		{
+			clicked = hovered;
+			releaseMouseCapture(buttonId);
+		}
+
+		const Color background = activeId() == buttonId
+			? theme.colors.buttonActive
+			: hovered ? theme.colors.buttonHovered : theme.colors.button;
+		fillRect(rect, background, theme.rounding.frame);
+
+		const Vec2 textSize = measureText(label, font);
+		text({
+			rect.x + (rect.width - textSize.x) * 0.5f,
+			rect.y + (rect.height - textSize.y) * 0.5f
+		}, label, font, texture, theme.colors.text);
+
+		return clicked;
+	}
+
 	Vec2 Context::measureText(std::string_view text, const Font& font) const noexcept
 	{
 		if (text.empty())

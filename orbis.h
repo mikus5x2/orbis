@@ -301,6 +301,7 @@ namespace orbis
 		void image(Rect rect, Texture texture, Color tint = { 1.0f, 1.0f, 1.0f, 1.0f });
 		void text(Vec2 position, std::string_view text, const Font& font, Texture texture,
 			Color color = { 1.0f, 1.0f, 1.0f, 1.0f });
+		bool button(Rect rect, std::string_view label, const Font& font, Texture texture, const Theme& theme);
 		Vec2 measureText(std::string_view text, const Font& font) const noexcept;
 		void setAtlas(Texture texture, Vec2 whiteUv);
 		void pushClipRect(Rect rect);
