@@ -156,6 +156,8 @@ namespace orbis
 		float scale = 1.0f;
 		std::uintptr_t atlasTextureId = 0;
 		Vec2 whiteUv{ 0.5f, 0.5f };
+		Vec2 cursorPosition;
+		Rect contentRegion;
 		Vec2 mousePosition;
 		std::uint8_t mouseButtons = 0;
 		std::uint8_t mouseButtonsPressed = 0;
@@ -266,6 +268,13 @@ namespace orbis
 		impl->textInput.swap(impl->pendingTextInput);
 		impl->pendingTextInput.clear();
 		impl->cursorShape = Cursor::arrow;
+		impl->cursorPosition = {};
+		impl->contentRegion = {
+			0.0f,
+			0.0f,
+			impl->displaySize.x / impl->scale,
+			impl->displaySize.y / impl->scale
+		};
 		impl->idStack.clear();
 		impl->clipStack.clear();
 		impl->data.displaySize = impl->displaySize;
@@ -522,7 +531,7 @@ namespace orbis
 		{
 			setHoveredId(buttonId);
 			setWantCaptureMouse(true);
-			setCursor(Cursor::hand);
+			setMouseCursor(Cursor::hand);
 			if (mouseButtonPressed(MouseButton::left))
 				captureMouse(buttonId);
 		}
@@ -596,6 +605,36 @@ namespace orbis
 	{
 		impl->displaySize = size;
 		impl->data.displaySize = size;
+	}
+
+	Vec2 Context::cursorPosition() const noexcept
+	{
+		return impl->cursorPosition;
+	}
+
+	void Context::setCursorPosition(Vec2 position) noexcept
+	{
+		impl->cursorPosition = position;
+	}
+
+	Rect Context::contentRegion() const noexcept
+	{
+		return impl->contentRegion;
+	}
+
+	void Context::setContentRegion(Rect region) noexcept
+	{
+		impl->contentRegion = region;
+		impl->cursorPosition = { region.x, region.y };
+	}
+
+	Vec2 Context::contentRegionAvail() const noexcept
+	{
+		const Rect& region = impl->contentRegion;
+		return {
+			std::max(0.0f, region.right() - std::max(impl->cursorPosition.x, region.x)),
+			std::max(0.0f, region.bottom() - std::max(impl->cursorPosition.y, region.y))
+		};
 	}
 
 	const DrawData& Context::drawData() const noexcept
@@ -681,7 +720,7 @@ namespace orbis
 		return impl->textInput;
 	}
 
-	Cursor Context::cursor() const noexcept
+	Cursor Context::mouseCursor() const noexcept
 	{
 		return impl->cursorShape;
 	}
@@ -811,7 +850,7 @@ namespace orbis
 		appendUtf8(impl->pendingTextInput, codepoint);
 	}
 
-	void Context::setCursor(Cursor cursor) noexcept
+	void Context::setMouseCursor(Cursor cursor) noexcept
 	{
 		impl->cursorShape = cursor;
 	}

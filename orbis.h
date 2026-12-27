@@ -314,6 +314,11 @@ namespace orbis
 		void pushClipRect(Rect rect);
 		void popClipRect();
 		void setDisplaySize(Vec2 size) noexcept;
+		Vec2 cursorPosition() const noexcept;
+		void setCursorPosition(Vec2 position) noexcept;
+		Rect contentRegion() const noexcept;
+		void setContentRegion(Rect region) noexcept;
+		Vec2 contentRegionAvail() const noexcept;
 		const DrawData& drawData() const noexcept;
 		float scale() const noexcept;
 		void setScale(float value) noexcept;
@@ -328,7 +333,7 @@ namespace orbis
 		float keyDownDuration(Key key) const noexcept;
 		KeyMods keyMods() const noexcept;
 		std::string_view textInput() const noexcept;
-		Cursor cursor() const noexcept;
+		Cursor mouseCursor() const noexcept;
 		bool wantCaptureMouse() const noexcept;
 		bool wantCaptureKeyboard() const noexcept;
 		Id hoveredId() const noexcept;
@@ -347,7 +352,7 @@ namespace orbis
 		void setMouseWheel(float delta) noexcept;
 		void setKeyDown(Key key, bool down) noexcept;
 		void addTextInput(std::uint32_t codepoint);
-		void setCursor(Cursor cursor) noexcept;
+		void setMouseCursor(Cursor cursor) noexcept;
 		void setWantCaptureMouse(bool value) noexcept;
 		void setWantCaptureKeyboard(bool value) noexcept;
 		void setHoveredId(Id value) noexcept;

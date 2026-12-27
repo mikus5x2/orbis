@@ -309,7 +309,7 @@ namespace orbis
 			&& cursor.x >= client.left && cursor.x < client.right
 			&& cursor.y >= client.top && cursor.y < client.bottom)
 		{
-			applyCursor(context->cursor());
+			applyCursor(context->mouseCursor());
 		}
 
 		context->setMouseWheel(pendingWheel);
@@ -554,7 +554,7 @@ namespace orbis
 		case WM_SETCURSOR:
 			if (LOWORD(lParam) == HTCLIENT)
 			{
-				applyCursor(context ? context->cursor() : Cursor::arrow);
+				applyCursor(context ? context->mouseCursor() : Cursor::arrow);
 				return true;
 			}
 			return false;
