@@ -1,0 +1,182 @@
+#include "orbis.h"
+
+#include <fstream>
+
+#define STB_TRUETYPE_IMPLEMENTATION
+#include "third_party/stb/stb_truetype.h"
+
+namespace orbis
+{
+	namespace
+	{
+		constexpr int kAsciiFirst = 32;
+		constexpr int kAsciiCount = 95;
+		constexpr int kOversample = 2;
+		constexpr int kPadding = 1;
+		constexpr int kMinAtlasSize = 256;
+		constexpr int kMaxAtlasSize = 4096;
+
+		struct FontBuild
+		{
+			std::vector<unsigned char> data;
+			std::vector<int> codepoints;
+			std::vector<stbtt_packedchar> packed;
+			Font font;
+		};
+
+		std::vector<unsigned char> readFile(const char* path)
+		{
+			std::ifstream file(path, std::ios::binary | std::ios::ate);
+			if (!file)
+				return {};
+
+			const std::streamsize length = file.tellg();
+			if (length <= 0)
+				return {};
+
+			std::vector<unsigned char> data(static_cast<std::size_t>(length));
+			file.seekg(0);
+			if (!file.read(reinterpret_cast<char*>(data.data()), length))
+				return {};
+
+			return data;
+		}
+
+		bool prepareFont(FontBuild& build, const FontSource& source)
+		{
+			if (!source.path || source.size <= 0.0f)
+				return false;
+
+			build.data = readFile(source.path);
+			if (build.data.empty())
+				return false;
+
+			const int offset = stbtt_GetFontOffsetForIndex(build.data.data(), 0);
+			stbtt_fontinfo info{};
+			if (offset < 0 || !stbtt_InitFont(&info, build.data.data(), offset))
+				return false;
+
+			if (source.codepoints.empty())
+			{
+				build.codepoints.reserve(kAsciiCount);
+				for (int i = 0; i < kAsciiCount; ++i)
+					build.codepoints.push_back(kAsciiFirst + i);
+			}
+			else
+			{
+				build.codepoints.reserve(source.codepoints.size());
+				for (std::uint32_t codepoint : source.codepoints)
+				{
+					if (codepoint > 0x10FFFFu)
+						return false;
+					build.codepoints.push_back(static_cast<int>(codepoint));
+				}
+			}
+
+			int ascent = 0;
+			int descent = 0;
+			int lineGap = 0;
+			stbtt_GetFontVMetrics(&info, &ascent, &descent, &lineGap);
+			const float scale = stbtt_ScaleForPixelHeight(&info, source.size);
+
+			build.font.size = source.size;
+			build.font.ascent = static_cast<float>(ascent) * scale;
+			build.font.descent = static_cast<float>(descent) * scale;
+			build.font.lineGap = static_cast<float>(lineGap) * scale;
+			build.font.lineHeight = build.font.ascent - build.font.descent + build.font.lineGap;
+			build.packed.resize(build.codepoints.size());
+			return true;
+		}
+	}
+
+	FontAtlas loadFontAtlas(const std::vector<FontSource>& sources)
+	{
+		if (sources.empty())
+			return {};
+
+		std::vector<FontBuild> builds;
+		builds.reserve(sources.size());
+		for (const FontSource& source : sources)
+		{
+			FontBuild build;
+			if (!prepareFont(build, source))
+				return {};
+			builds.push_back(std::move(build));
+		}
+
+		std::vector<unsigned char> bitmap;
+		int atlasSize = 0;
+		for (int candidate = kMinAtlasSize; candidate <= kMaxAtlasSize; candidate *= 2)
+		{
+			bitmap.assign(static_cast<std::size_t>(candidate) * candidate, 0);
+			stbtt_pack_context context{};
+			if (!stbtt_PackBegin(&context, bitmap.data(), candidate, candidate, 0, kPadding, nullptr))
+				continue;
+
+			stbtt_PackSetOversampling(&context, kOversample, kOversample);
+			bool packedAll = true;
+			for (FontBuild& build : builds)
+			{
+				stbtt_pack_range range{};
+				range.font_size = build.font.size;
+				range.array_of_unicode_codepoints = build.codepoints.data();
+				range.num_chars = static_cast<int>(build.codepoints.size());
+				range.chardata_for_range = build.packed.data();
+				if (!stbtt_PackFontRanges(&context, build.data.data(), 0, &range, 1))
+				{
+					packedAll = false;
+					break;
+				}
+			}
+			stbtt_PackEnd(&context);
+
+			if (packedAll)
+			{
+				atlasSize = candidate;
+				break;
+			}
+		}
+
+		if (atlasSize == 0)
+			return {};
+
+		FontAtlas atlas;
+		atlas.image.width = static_cast<std::uint32_t>(atlasSize);
+		atlas.image.height = static_cast<std::uint32_t>(atlasSize);
+		atlas.image.pixels.resize(static_cast<std::size_t>(atlasSize) * atlasSize * 4);
+		for (std::size_t i = 0; i < bitmap.size(); ++i)
+		{
+			atlas.image.pixels[i * 4 + 0] = 255;
+			atlas.image.pixels[i * 4 + 1] = 255;
+			atlas.image.pixels[i * 4 + 2] = 255;
+			atlas.image.pixels[i * 4 + 3] = bitmap[i];
+		}
+
+		const float invSize = 1.0f / static_cast<float>(atlasSize);
+		atlas.fonts.reserve(builds.size());
+		for (FontBuild& build : builds)
+		{
+			atlas.fonts.push_back(std::move(build.font));
+			Font& font = atlas.fonts.back();
+			font.glyphs.reserve(build.codepoints.size());
+			for (std::size_t i = 0; i < build.codepoints.size(); ++i)
+			{
+				const stbtt_packedchar& packedChar = build.packed[i];
+				Glyph glyph;
+				glyph.codepoint = static_cast<std::uint32_t>(build.codepoints[i]);
+				glyph.uv = {
+					static_cast<float>(packedChar.x0) * invSize,
+					static_cast<float>(packedChar.y0) * invSize,
+					static_cast<float>(packedChar.x1 - packedChar.x0) * invSize,
+					static_cast<float>(packedChar.y1 - packedChar.y0) * invSize
+				};
+				glyph.offset = { packedChar.xoff, packedChar.yoff };
+				glyph.size = { packedChar.xoff2 - packedChar.xoff, packedChar.yoff2 - packedChar.yoff };
+				glyph.advance = packedChar.xadvance;
+				font.glyphs.push_back(glyph);
+			}
+		}
+
+		return atlas;
+	}
+}

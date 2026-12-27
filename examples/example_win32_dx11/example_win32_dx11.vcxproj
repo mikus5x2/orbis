@@ -145,6 +145,7 @@
   <ItemGroup>
     <ClCompile Include="..\..\orbis.cpp" />
     <ClCompile Include="..\..\orbis_draw.cpp" />
+    <ClCompile Include="..\..\orbis_font.cpp" />
     <ClCompile Include="..\..\orbis_image.cpp" />
     <ClInclude Include="..\..\*.h" />
   </ItemGroup>

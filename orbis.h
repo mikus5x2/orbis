@@ -122,7 +122,40 @@ namespace orbis
 		std::uint32_t height = 0;
 	};
 
+	struct Glyph
+	{
+		std::uint32_t codepoint = 0;
+		Rect uv;
+		Vec2 offset;
+		Vec2 size;
+		float advance = 0.0f;
+	};
+
+	struct Font
+	{
+		std::vector<Glyph> glyphs;
+		float size = 0.0f;
+		float ascent = 0.0f;
+		float descent = 0.0f;
+		float lineGap = 0.0f;
+		float lineHeight = 0.0f;
+	};
+
+	struct FontAtlas
+	{
+		Image image;
+		std::vector<Font> fonts;
+	};
+
+	struct FontSource
+	{
+		const char* path = nullptr;
+		float size = 0.0f;
+		std::vector<std::uint32_t> codepoints;
+	};
+
 	Image loadImage(const char* path);
+	FontAtlas loadFontAtlas(const std::vector<FontSource>& sources);
 
 	struct Theme
 	{

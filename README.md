@@ -6,8 +6,7 @@ Orbis is an open-source C++ UI rendering framework powered by Direct3D 11.
 
 | Library | Purpose | License |
 |---|---|---|
-| [FreeType](https://github.com/freetype/freetype) | Font loading and glyph rasterization | FTL / GPL-2.0 |
-| [stb](https://github.com/nothings/stb) | Image loading and utility functions | MIT / Public Domain |
+| [stb](https://github.com/nothings/stb) | Image and font loading | MIT / Public Domain |
 
 ### Acknowledgements
 

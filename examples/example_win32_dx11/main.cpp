@@ -2,8 +2,10 @@
 #include <Windows.h>
 #include <cstring>
 #include <d3d11.h>
+#include <string>
 #include <wrl/client.h>
 #include "../../orbis.h"
+#include "lucide.h"
 #include "../../backends/orbis_impl_win32.h"
 #include "../../backends/orbis_impl_dx11.h"
 
@@ -26,6 +28,30 @@ namespace
 		D3D11Context d3d;
 		orbis::Win32Backend* platform = nullptr;
 	};
+
+	bool FileExists(const std::string& path)
+	{
+		const DWORD attributes = GetFileAttributesA(path.c_str());
+		return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+	}
+
+	std::string findIcon(const char* modulePath)
+	{
+		std::string directory(modulePath);
+		for (int depth = 0; depth < 8; ++depth)
+		{
+			const std::size_t slash = directory.find_last_of('\\');
+			if (slash == std::string::npos)
+				break;
+
+			directory.resize(slash);
+			const std::string candidate = directory + "\\assets\\fonts\\lucide.ttf";
+			if (FileExists(candidate))
+				return candidate;
+		}
+
+		return "assets\\fonts\\lucide.ttf";
+	}
 
 	bool CreateRenderTargetView(D3D11Context& context)
 	{
@@ -178,12 +204,33 @@ int main()
 	char* lastSlash = std::strrchr(modulePath, '\\');
 	if (!lastSlash)
 		return 1;
+
 	std::memcpy(lastSlash + 1, "orbis.png", sizeof("orbis.png"));
 
 	orbis::Image image = orbis::loadImage(modulePath);
 	orbis::Texture texture = renderer.createTexture(image);
 	if (texture.id == 0)
 		return 1;
+
+	std::string fontIconPath = findIcon(modulePath);
+
+	std::vector<std::uint32_t> iconCodepoints = {
+		lucide::kHouse,
+		lucide::kPalette,
+		lucide::kLayoutGrid,
+		lucide::kLayers,
+		lucide::kSettings,
+		lucide::kSearch,
+		lucide::kChevronDown
+	};
+
+	std::vector<orbis::FontSource> fontSources = {
+		{ "C:\\Windows\\Fonts\\Verdana.ttf", 16.0f },
+		{ fontIconPath.c_str(), 32.0f, iconCodepoints }
+	};
+
+	orbis::FontAtlas fontAtlas = orbis::loadFontAtlas(fontSources);
+	orbis::Texture fontAtlasTexture = renderer.createTexture(fontAtlas.image);
 
 	ShowWindow(window, SW_SHOWDEFAULT);
 	UpdateWindow(window);
@@ -243,12 +290,17 @@ int main()
 		ui.image({ 830.0f, 224.0f, 128.0f, 128.0f }, texture, orbis::Color::hex(0x66CCFF, 0.75f));
 		ui.line({ 304.0f, 398.0f }, { 528.0f, 398.0f }, orbis::Color::hex(0xFF0000), 2.0f);
 
+		/*
 		ui.pushClipRect({ 100.0f, 480.0f, 180.0f, 80.0f });
 		ui.fillRect({ 60.0f, 460.0f, 260.0f, 120.0f }, orbis::Color::hex(0x00CC88));
 		ui.pushClipRect({ 160.0f, 500.0f, 80.0f, 40.0f });
 		ui.fillRect({ 120.0f, 490.0f, 230.0f, 60.0f }, orbis::Color::hex(0xFFFFFF));
 		ui.popClipRect();
 		ui.popClipRect();
+		*/
+
+		if (fontAtlasTexture.id != 0)
+			ui.image({ 680.0f, 420.0f, 256.0f, 256.0f }, fontAtlasTexture);
 
 		ui.render();
 
