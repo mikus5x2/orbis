@@ -58,32 +58,6 @@ namespace
 		return "assets\\fonts\\lucide.ttf";
 	}
 
-	void appendUtf8(std::string& out, std::uint32_t codepoint)
-	{
-		if (codepoint < 0x80u)
-		{
-			out.push_back(static_cast<char>(codepoint));
-		}
-		else if (codepoint < 0x800u)
-		{
-			out.push_back(static_cast<char>(0xC0u | (codepoint >> 6)));
-			out.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
-		}
-		else if (codepoint < 0x10000u)
-		{
-			out.push_back(static_cast<char>(0xE0u | (codepoint >> 12)));
-			out.push_back(static_cast<char>(0x80u | ((codepoint >> 6) & 0x3Fu)));
-			out.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
-		}
-		else
-		{
-			out.push_back(static_cast<char>(0xF0u | (codepoint >> 18)));
-			out.push_back(static_cast<char>(0x80u | ((codepoint >> 12) & 0x3Fu)));
-			out.push_back(static_cast<char>(0x80u | ((codepoint >> 6) & 0x3Fu)));
-			out.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
-		}
-	}
-
 	bool CreateRenderTargetView(D3D11Context& context)
 	{
 		ComPtr<ID3D11Texture2D> backBuffer;
@@ -230,8 +204,7 @@ int main()
 
 	orbis::Win32Backend platform(ui, window);
 	state.platform = &platform;
-	if (!RegisterHotKey(window, kOverlayHotkeyId, 0, VK_F1))
-		return 1;
+	RegisterHotKey(window, kOverlayHotkeyId, MOD_NOREPEAT, VK_F1);
 
 	if (!CreateD3D11Context(window, state.d3d) || !CreateRenderTargetView(state.d3d))
 		return 1;
@@ -282,7 +255,7 @@ int main()
 
 	std::string iconText;
 	for (std::uint32_t codepoint : iconCodepoints)
-		appendUtf8(iconText, codepoint);
+		orbis::appendUtf8(iconText, codepoint);
 
 	ShowWindow(window, SW_SHOWDEFAULT);
 	UpdateWindow(window);

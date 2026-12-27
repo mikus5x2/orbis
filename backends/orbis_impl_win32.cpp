@@ -39,17 +39,6 @@ namespace orbis
 
 		constexpr float kOffscreenMousePosition = -100000.0f;
 
-		std::uint8_t mouseButtonMask(MouseButton button) noexcept
-		{
-			switch (button)
-			{
-			case MouseButton::left: return 1u;
-			case MouseButton::right: return 2u;
-			case MouseButton::middle: return 4u;
-			}
-			return 0u;
-		}
-
 		constexpr MouseButton kMouseButtons[] = {
 			MouseButton::left,
 			MouseButton::right,

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -107,6 +108,11 @@ namespace orbis
 		right,
 		middle
 	};
+
+	constexpr std::uint8_t mouseButtonMask(MouseButton button) noexcept
+	{
+		return static_cast<std::uint8_t>(1u << static_cast<unsigned>(button));
+	}
 
 	enum class Key : std::uint8_t
 	{
@@ -216,6 +222,7 @@ namespace orbis
 
 	Image loadImage(const char* path);
 	FontAtlas loadFontAtlas(const std::vector<FontSource>& sources, float scale = 1.0f);
+	void appendUtf8(std::string& output, std::uint32_t codepoint);
 
 	struct Theme
 	{

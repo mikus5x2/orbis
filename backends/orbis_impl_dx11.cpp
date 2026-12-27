@@ -1,6 +1,7 @@
 #include "orbis_impl_dx11.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -71,13 +72,13 @@ namespace orbis
 
 		UINT viewportCount = 0;
 		deviceContext->RSGetViewports(&viewportCount, nullptr);
-		std::vector<D3D11_VIEWPORT> oldViewports(viewportCount);
+		std::array<D3D11_VIEWPORT, D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE> oldViewports{};
 		if (viewportCount != 0)
 			deviceContext->RSGetViewports(&viewportCount, oldViewports.data());
 
 		UINT scissorCount = 0;
 		deviceContext->RSGetScissorRects(&scissorCount, nullptr);
-		std::vector<D3D11_RECT> oldScissors(scissorCount);
+		std::array<D3D11_RECT, D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE> oldScissors{};
 		if (scissorCount != 0)
 			deviceContext->RSGetScissorRects(&scissorCount, oldScissors.data());
 

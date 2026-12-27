@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <vector>
 
 namespace orbis::detail
 {
@@ -101,13 +102,39 @@ namespace orbis::detail
 			return static_cast<int>(std::clamp(scaled, 3.0f, static_cast<float>(kMaxCornerSegments)));
 		}
 
-		CornerTable makeCornerTable(int segments)
+		const CornerTable& cornerTable(int segments)
 		{
-			CornerTable table{};
-			for (int i = 0; i <= segments; ++i)
+			static const std::array<CornerTable, kMaxCornerSegments + 1> tables = []()
 			{
-				const float angle = kPi * 0.5f * static_cast<float>(i) / static_cast<float>(segments);
-				table[i] = { std::cos(angle), std::sin(angle) };
+				std::array<CornerTable, kMaxCornerSegments + 1> result{};
+				for (int count = 1; count <= kMaxCornerSegments; ++count)
+				{
+					for (int i = 0; i <= count; ++i)
+					{
+						const float angle = kPi * 0.5f * static_cast<float>(i) / static_cast<float>(count);
+						result[static_cast<std::size_t>(count)][static_cast<std::size_t>(i)] = {
+							std::cos(angle), std::sin(angle)
+						};
+					}
+				}
+				return result;
+			}();
+			return tables[static_cast<std::size_t>(std::clamp(segments, 1, kMaxCornerSegments))];
+		}
+
+		const std::vector<Vec2>& arcTable(int segments)
+		{
+			static std::array<std::vector<Vec2>, kMaxArcSegments + 1> tables;
+			const int count = std::clamp(segments, 1, kMaxArcSegments);
+			std::vector<Vec2>& table = tables[static_cast<std::size_t>(count)];
+			if (table.empty())
+			{
+				table.resize(static_cast<std::size_t>(count));
+				for (int i = 0; i < count; ++i)
+				{
+					const float angle = kPi * 2.0f * static_cast<float>(i) / static_cast<float>(count);
+					table[static_cast<std::size_t>(i)] = { std::cos(angle), std::sin(angle) };
+				}
 			}
 			return table;
 		}
@@ -182,7 +209,7 @@ namespace orbis::detail
 			const float smallest = std::min(rect.width, rect.height);
 			const float half = std::min(smallest, kAaSize) * 0.5f;
 			const int cornerSegments = roundedRectSegments(rounding + half);
-			const CornerTable table = makeCornerTable(cornerSegments);
+			const CornerTable& table = cornerTable(cornerSegments);
 
 			PathBuffer contour;
 			PathBuffer fringe;
@@ -237,7 +264,7 @@ namespace orbis::detail
 			const float width = std::max(thickness, kAaSize);
 			const float innerOpaqueInset = std::clamp(width - half, 0.0f, maxInset);
 			const float innerFeatherInset = std::clamp(width + half, 0.0f, maxInset);
-			const CornerTable table = makeCornerTable(cornerSegments);
+			const CornerTable& table = cornerTable(cornerSegments);
 
 			PathBuffer outerFringe;
 			PathBuffer outer;
@@ -434,23 +461,20 @@ namespace orbis::detail
 		const float solidRadius = std::max(radius - kAaSize * 0.5f, 0.0f);
 		const float outerRadius = radius + kAaSize * 0.5f;
 		const std::uint32_t transparent = outerColor & 0x00FFFFFFu;
+		const std::vector<Vec2>& circle = arcTable(segments);
 		const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
 		addVertex(data, center, whiteUv, innerColor);
 
 		for (int i = 0; i < segments; ++i)
 		{
-			const float angle = kPi * 2.0f * static_cast<float>(i) / static_cast<float>(segments);
-			const float c = std::cos(angle);
-			const float s = std::sin(angle);
-			addVertex(data, { center.x + c * solidRadius, center.y + s * solidRadius }, whiteUv, outerColor);
+			const Vec2 direction = circle[static_cast<std::size_t>(i)];
+			addVertex(data, { center.x + direction.x * solidRadius, center.y + direction.y * solidRadius }, whiteUv, outerColor);
 		}
 
 		for (int i = 0; i < segments; ++i)
 		{
-			const float angle = kPi * 2.0f * static_cast<float>(i) / static_cast<float>(segments);
-			const float c = std::cos(angle);
-			const float s = std::sin(angle);
-			addVertex(data, { center.x + c * outerRadius, center.y + s * outerRadius }, whiteUv, transparent);
+			const Vec2 direction = circle[static_cast<std::size_t>(i)];
+			addVertex(data, { center.x + direction.x * outerRadius, center.y + direction.y * outerRadius }, whiteUv, transparent);
 		}
 
 		const auto contourBase = baseVertex + 1;
@@ -482,17 +506,16 @@ namespace orbis::detail
 		const float innerFeather = std::max(radius - halfThickness - kAaSize * 0.5f, 0.0f);
 		const std::uint32_t outerTransparent = outer & 0x00FFFFFFu;
 		const std::uint32_t innerTransparent = inner & 0x00FFFFFFu;
+		const std::vector<Vec2>& circle = arcTable(segments);
 		const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
 
 		for (int i = 0; i < segments; ++i)
 		{
-			const float angle = kPi * 2.0f * static_cast<float>(i) / static_cast<float>(segments);
-			const float c = std::cos(angle);
-			const float s = std::sin(angle);
-			addVertex(data, { center.x + c * outerFeather, center.y + s * outerFeather }, whiteUv, outerTransparent);
-			addVertex(data, { center.x + c * outerRadius, center.y + s * outerRadius }, whiteUv, outer);
-			addVertex(data, { center.x + c * innerRadius, center.y + s * innerRadius }, whiteUv, inner);
-			addVertex(data, { center.x + c * innerFeather, center.y + s * innerFeather }, whiteUv, innerTransparent);
+			const Vec2 direction = circle[static_cast<std::size_t>(i)];
+			addVertex(data, { center.x + direction.x * outerFeather, center.y + direction.y * outerFeather }, whiteUv, outerTransparent);
+			addVertex(data, { center.x + direction.x * outerRadius, center.y + direction.y * outerRadius }, whiteUv, outer);
+			addVertex(data, { center.x + direction.x * innerRadius, center.y + direction.y * innerRadius }, whiteUv, inner);
+			addVertex(data, { center.x + direction.x * innerFeather, center.y + direction.y * innerFeather }, whiteUv, innerTransparent);
 		}
 
 		for (int i = 0; i < segments; ++i)

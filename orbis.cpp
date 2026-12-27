@@ -102,41 +102,50 @@ namespace orbis
 			return findGlyph(font, '?');
 		}
 
-		std::uint8_t mouseButtonMask(MouseButton button) noexcept
+		Rect snapRect(Rect rect) noexcept
 		{
-			switch (button)
-			{
-			case MouseButton::left: return 1u;
-			case MouseButton::right: return 2u;
-			case MouseButton::middle: return 4u;
-			}
-			return 0u;
+			const float left = std::round(rect.x);
+			const float top = std::round(rect.y);
+			const float right = std::round(rect.right());
+			const float bottom = std::round(rect.bottom());
+			return { left, top, right - left, bottom - top };
 		}
 
-		void appendUtf8(std::string& output, std::uint32_t codepoint)
+		float snapThickness(float thickness) noexcept
 		{
-			if (codepoint < 0x80u)
-			{
-				output.push_back(static_cast<char>(codepoint));
-			}
-			else if (codepoint < 0x800u)
-			{
-				output.push_back(static_cast<char>(0xC0u | (codepoint >> 6)));
-				output.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
-			}
-			else if (codepoint < 0x10000u)
-			{
-				output.push_back(static_cast<char>(0xE0u | (codepoint >> 12)));
-				output.push_back(static_cast<char>(0x80u | ((codepoint >> 6) & 0x3Fu)));
-				output.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
-			}
-			else
-			{
-				output.push_back(static_cast<char>(0xF0u | (codepoint >> 18)));
-				output.push_back(static_cast<char>(0x80u | ((codepoint >> 12) & 0x3Fu)));
-				output.push_back(static_cast<char>(0x80u | ((codepoint >> 6) & 0x3Fu)));
-				output.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
-			}
+			return std::max(1.0f, std::round(thickness));
+		}
+
+		Vec2 snapLinePoint(Vec2 point, float thickness) noexcept
+		{
+			const float half = thickness * 0.5f;
+			return { std::floor(point.x - half) + half, std::floor(point.y - half) + half };
+		}
+	}
+
+	void appendUtf8(std::string& output, std::uint32_t codepoint)
+	{
+		if (codepoint < 0x80u)
+		{
+			output.push_back(static_cast<char>(codepoint));
+		}
+		else if (codepoint < 0x800u)
+		{
+			output.push_back(static_cast<char>(0xC0u | (codepoint >> 6)));
+			output.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+		}
+		else if (codepoint < 0x10000u)
+		{
+			output.push_back(static_cast<char>(0xE0u | (codepoint >> 12)));
+			output.push_back(static_cast<char>(0x80u | ((codepoint >> 6) & 0x3Fu)));
+			output.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+		}
+		else
+		{
+			output.push_back(static_cast<char>(0xF0u | (codepoint >> 18)));
+			output.push_back(static_cast<char>(0x80u | ((codepoint >> 12) & 0x3Fu)));
+			output.push_back(static_cast<char>(0x80u | ((codepoint >> 6) & 0x3Fu)));
+			output.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
 		}
 	}
 
@@ -279,7 +288,7 @@ namespace orbis
 		impl->submitShape([&](DrawData& data)
 		{
 			if (scaledRounding <= 0.0f)
-				detail::addQuad(data, scaledRect, color.packed(), impl->whiteUv);
+				detail::addQuad(data, snapRect(scaledRect), color.packed(), impl->whiteUv);
 			else
 				detail::addRoundedRectFill(data, scaledRect, scaledRounding, color.packed(), impl->whiteUv);
 		});
@@ -295,7 +304,7 @@ namespace orbis
 		impl->submitShape([&](DrawData& data)
 		{
 			if (scaledRounding <= 0.0f)
-				detail::addQuad(data, scaledRect, gradient, impl->whiteUv);
+				detail::addQuad(data, snapRect(scaledRect), gradient, impl->whiteUv);
 			else
 				detail::addRoundedRectFill(data, scaledRect, scaledRounding, gradient, impl->whiteUv);
 		});
@@ -320,11 +329,13 @@ namespace orbis
 		{
 			if (scaledRounding <= 0.0f)
 			{
-				const float innerHeight = scaledRect.height - scaledThickness * 2.0f;
-				detail::addQuad(data, { scaledRect.x, scaledRect.y, scaledRect.width, scaledThickness }, packedColor, impl->whiteUv);
-				detail::addQuad(data, { scaledRect.x, scaledRect.bottom() - scaledThickness, scaledRect.width, scaledThickness }, packedColor, impl->whiteUv);
-				detail::addQuad(data, { scaledRect.x, scaledRect.y + scaledThickness, scaledThickness, innerHeight }, packedColor, impl->whiteUv);
-				detail::addQuad(data, { scaledRect.right() - scaledThickness, scaledRect.y + scaledThickness, scaledThickness, innerHeight }, packedColor, impl->whiteUv);
+				const Rect target = snapRect(scaledRect);
+				const float edge = snapThickness(scaledThickness);
+				const float innerHeight = std::max(0.0f, target.height - edge * 2.0f);
+				detail::addQuad(data, { target.x, target.y, target.width, edge }, packedColor, impl->whiteUv);
+				detail::addQuad(data, { target.x, target.bottom() - edge, target.width, edge }, packedColor, impl->whiteUv);
+				detail::addQuad(data, { target.x, target.y + edge, edge, innerHeight }, packedColor, impl->whiteUv);
+				detail::addQuad(data, { target.right() - edge, target.y + edge, edge, innerHeight }, packedColor, impl->whiteUv);
 			}
 			else
 			{
@@ -351,11 +362,13 @@ namespace orbis
 		{
 			if (scaledRounding <= 0.0f)
 			{
-				const float innerHeight = scaledRect.height - scaledThickness * 2.0f;
-				detail::addGradientQuad(data, scaledRect, gradient, { scaledRect.x, scaledRect.y, scaledRect.width, scaledThickness }, impl->whiteUv);
-				detail::addGradientQuad(data, scaledRect, gradient, { scaledRect.x, scaledRect.bottom() - scaledThickness, scaledRect.width, scaledThickness }, impl->whiteUv);
-				detail::addGradientQuad(data, scaledRect, gradient, { scaledRect.x, scaledRect.y + scaledThickness, scaledThickness, innerHeight }, impl->whiteUv);
-				detail::addGradientQuad(data, scaledRect, gradient, { scaledRect.right() - scaledThickness, scaledRect.y + scaledThickness, scaledThickness, innerHeight }, impl->whiteUv);
+				const Rect target = snapRect(scaledRect);
+				const float edge = snapThickness(scaledThickness);
+				const float innerHeight = std::max(0.0f, target.height - edge * 2.0f);
+				detail::addGradientQuad(data, target, gradient, { target.x, target.y, target.width, edge }, impl->whiteUv);
+				detail::addGradientQuad(data, target, gradient, { target.x, target.bottom() - edge, target.width, edge }, impl->whiteUv);
+				detail::addGradientQuad(data, target, gradient, { target.x, target.y + edge, edge, innerHeight }, impl->whiteUv);
+				detail::addGradientQuad(data, target, gradient, { target.right() - edge, target.y + edge, edge, innerHeight }, impl->whiteUv);
 			}
 			else
 			{
@@ -371,12 +384,16 @@ namespace orbis
 
 	void Context::line(Vec2 from, Vec2 to, Color fromColor, Color toColor, float thickness)
 	{
-		const Vec2 scaledFrom = impl->toPixels(from);
-		const Vec2 scaledTo = impl->toPixels(to);
+		if (thickness <= 0.0f)
+			return;
+
+		const float scaledThickness = snapThickness(thickness * impl->scale);
+		const Vec2 scaledFrom = snapLinePoint(impl->toPixels(from), scaledThickness);
+		const Vec2 scaledTo = snapLinePoint(impl->toPixels(to), scaledThickness);
 		impl->submitShape([&](DrawData& data)
 		{
 			detail::addSegment(data, scaledFrom, scaledTo, fromColor.packed(), toColor.packed(),
-				thickness * 0.5f * impl->scale, impl->whiteUv);
+				scaledThickness * 0.5f, impl->whiteUv);
 		});
 	}
 
@@ -509,6 +526,9 @@ namespace orbis
 			if (mouseButtonPressed(MouseButton::left))
 				captureMouse(buttonId);
 		}
+
+		if (impl->activeId == buttonId)
+			impl->activeIdSeen = true;
 
 		bool clicked = false;
 		if (activeId() == buttonId && mouseButtonReleased(MouseButton::left))
@@ -683,8 +703,6 @@ namespace orbis
 
 	Id Context::activeId() const noexcept
 	{
-		if (impl->activeId != 0)
-			impl->activeIdSeen = true;
 		return impl->activeId;
 	}
 
