@@ -96,6 +96,7 @@ namespace orbis
 		Vec2 whiteUv{ 0.5f, 0.5f };
 		Vec2 mousePosition;
 		std::uint8_t mouseButtons = 0;
+		float mouseWheelDelta = 0.0f;
 		std::vector<Rect> clipStack;
 
 		Rect currentClip() const
@@ -449,6 +450,11 @@ namespace orbis
 		return (impl->mouseButtons & mouseButtonMask(button)) != 0;
 	}
 
+	float Context::mouseWheel() const noexcept
+	{
+		return impl->mouseWheelDelta;
+	}
+
 	void Context::setMousePosition(Vec2 position) noexcept
 	{
 		impl->mousePosition = position;
@@ -461,5 +467,10 @@ namespace orbis
 			impl->mouseButtons |= mask;
 		else
 			impl->mouseButtons &= static_cast<std::uint8_t>(~mask);
+	}
+
+	void Context::setMouseWheel(float delta) noexcept
+	{
+		impl->mouseWheelDelta = delta;
 	}
 }

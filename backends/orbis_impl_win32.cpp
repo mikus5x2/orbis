@@ -49,15 +49,23 @@ namespace orbis
 		const UINT dpi = GetDpiForWindow(hwnd);
 		if (dpi != 0)
 			context->setScale(static_cast<float>(dpi) / 96.0f);
+
+		context->setMouseWheel(pendingWheel);
+		pendingWheel = 0.0f;
 	}
 
 	void Win32Backend::updateMousePosition(LPARAM lParam)
 	{
+		updateMousePosition(
+			static_cast<std::int16_t>(LOWORD(lParam)),
+			static_cast<std::int16_t>(HIWORD(lParam)));
+	}
+
+	void Win32Backend::updateMousePosition(std::int16_t x, std::int16_t y)
+	{
 		if (!context)
 			return;
 
-		const auto x = static_cast<std::int16_t>(LOWORD(lParam));
-		const auto y = static_cast<std::int16_t>(HIWORD(lParam));
 		const float scale = context->scale();
 		context->setMousePosition({
 			static_cast<float>(x) / scale,
@@ -105,13 +113,29 @@ namespace orbis
 		mouseButtons = 0;
 	}
 
-	bool Win32Backend::handleMessage(UINT message, WPARAM, LPARAM lParam)
+	bool Win32Backend::handleMessage(UINT message, WPARAM wParam, LPARAM lParam)
 	{
 		switch (message)
 		{
 		case WM_MOUSEMOVE:
 			updateMousePosition(lParam);
 			return true;
+		case WM_MOUSEWHEEL:
+		{
+			if (hwnd)
+			{
+				POINT point{
+					static_cast<std::int16_t>(LOWORD(lParam)),
+					static_cast<std::int16_t>(HIWORD(lParam))
+				};
+				if (ScreenToClient(hwnd, &point))
+					updateMousePosition(static_cast<std::int16_t>(point.x), static_cast<std::int16_t>(point.y));
+			}
+
+			const auto delta = static_cast<std::int16_t>(HIWORD(wParam));
+			pendingWheel += static_cast<float>(delta) / static_cast<float>(WHEEL_DELTA);
+			return true;
+		}
 		case WM_LBUTTONDOWN:
 			updateMouseButton(MouseButton::left, true, lParam);
 			return true;

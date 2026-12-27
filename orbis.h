@@ -259,8 +259,10 @@ namespace orbis
 		void setScale(float value) noexcept;
 		Vec2 mousePosition() const noexcept;
 		bool mouseButtonDown(MouseButton button) const noexcept;
+		float mouseWheel() const noexcept;
 		void setMousePosition(Vec2 position) noexcept;
 		void setMouseButtonDown(MouseButton button, bool down) noexcept;
+		void setMouseWheel(float delta) noexcept;
 
 		Context(const Context&) = delete;
 		Context& operator=(const Context&) = delete;

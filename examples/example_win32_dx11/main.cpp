@@ -290,6 +290,7 @@ int main()
 
 	int exitCode = 0;
 	bool running = true;
+	float wheelTotal = 0.0f;
 
 	while (running)
 	{
@@ -343,6 +344,11 @@ int main()
 		ui.fillRect({ 100.0f, 616.0f, 32.0f, 32.0f }, ui.mouseButtonDown(orbis::MouseButton::left) ? gray : white, 3.0f);
 		ui.fillRect({ 140.0f, 616.0f, 32.0f, 32.0f }, ui.mouseButtonDown(orbis::MouseButton::middle) ? gray : white, 3.0f);
 		ui.fillRect({ 180.0f, 616.0f, 32.0f, 32.0f }, ui.mouseButtonDown(orbis::MouseButton::right) ? gray : white, 3.0f);
+
+		wheelTotal += ui.mouseWheel();
+		char wheelText[64]{};
+		std::snprintf(wheelText, sizeof(wheelText), "Wheel: %.2f", wheelTotal);
+		ui.text({ 100.0f, 660.0f }, wheelText, bodyFont, fontAtlasTexture, white);
 
 		ui.render();
 

@@ -29,11 +29,13 @@ namespace orbis
 
 	private:
 		void updateMousePosition(LPARAM lParam);
+		void updateMousePosition(std::int16_t x, std::int16_t y);
 		void updateMouseButton(MouseButton button, bool down, LPARAM lParam);
 		void clearMouseButtons();
 
 		Context* context = nullptr;
 		HWND hwnd = nullptr;
 		std::uint8_t mouseButtons = 0;
+		float pendingWheel = 0.0f;
 	};
 }
