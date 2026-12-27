@@ -638,6 +638,16 @@ namespace orbis
 		return impl->focusedId;
 	}
 
+	bool Context::isMouseCaptured() const noexcept
+	{
+		return impl->activeId != 0;
+	}
+
+	bool Context::isKeyboardCaptured() const noexcept
+	{
+		return impl->focusedId != 0;
+	}
+
 	bool Context::hitTest(Rect rect) const noexcept
 	{
 		const Rect clip = impl->currentClip();
@@ -756,5 +766,27 @@ namespace orbis
 	void Context::setFocusedId(Id value) noexcept
 	{
 		impl->focusedId = value;
+	}
+
+	void Context::captureMouse(Id id) noexcept
+	{
+		impl->activeId = id;
+	}
+
+	void Context::captureKeyboard(Id id) noexcept
+	{
+		impl->focusedId = id;
+	}
+
+	void Context::releaseMouseCapture(Id id) noexcept
+	{
+		if (impl->activeId == id)
+			impl->activeId = 0;
+	}
+
+	void Context::releaseKeyboardCapture(Id id) noexcept
+	{
+		if (impl->focusedId == id)
+			impl->focusedId = 0;
 	}
 }

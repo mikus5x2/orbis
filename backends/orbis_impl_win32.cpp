@@ -490,8 +490,13 @@ namespace orbis
 			updateMouseButton(MouseButton::middle, false, lParam);
 			return true;
 		case WM_CAPTURECHANGED:
+		{
+			const bool hadButtons = mouseButtons != 0;
 			clearMouseButtons();
+			if (hadButtons && context)
+				context->setActiveId(0);
 			return true;
+		}
 		case WM_KEYDOWN:
 			updateKey(wParam, lParam, true);
 			return true;
@@ -509,7 +514,13 @@ namespace orbis
 			return true;
 		case WM_KILLFOCUS:
 			clearKeys();
+			clearMouseButtons();
 			pendingHighSurrogate = 0;
+			if (context)
+			{
+				context->setActiveId(0);
+				context->setFocusedId(0);
+			}
 			return true;
 		case WM_SETCURSOR:
 			if (LOWORD(lParam) == HTCLIENT)
