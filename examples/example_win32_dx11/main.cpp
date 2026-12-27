@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
+#include <cstring>
 #include <d3d11.h>
 #include <wrl/client.h>
 #include "../../orbis.h"
@@ -172,19 +173,31 @@ int main()
 	if (!renderer.valid())
 		return 1;
 
+	char modulePath[MAX_PATH]{};
+	GetModuleFileNameA(nullptr, modulePath, MAX_PATH);
+	char* lastSlash = std::strrchr(modulePath, '\\');
+	if (!lastSlash)
+		return 1;
+	std::memcpy(lastSlash + 1, "orbis.png", sizeof("orbis.png"));
+
+	orbis::Image image = orbis::loadImage(modulePath);
+	orbis::Texture texture = renderer.createTexture(image);
+	if (texture.id == 0)
+		return 1;
+
 	ShowWindow(window, SW_SHOWDEFAULT);
 	UpdateWindow(window);
 
 	constexpr float clearColor[] = { 0.45f, 0.55f, 0.60f, 1.00f };
 
-	const orbis::Gradient rainbow{
+	orbis::Gradient rainbow{
 		.topLeft = orbis::Color::hex(0xFF3B30),
 		.topRight = orbis::Color::hex(0xFFCC00),
 		.bottomRight = orbis::Color::hex(0x00C7FF),
 		.bottomLeft = orbis::Color::hex(0x5856D6)
 	};
 
-	const orbis::Gradient fade{
+	orbis::Gradient fade{
 	.topLeft = orbis::Color::hex(0x7B8FCB, 1.0f),
 	.topRight = orbis::Color::hex(0x7B8FCB, 0.0f), 
 	.bottomRight = orbis::Color::hex(0x7B8FCB, 0.0f),
@@ -226,8 +239,9 @@ int main()
 		ui.fillRect({ 468.0f, 224.0f, 180.0f, 100.0f }, rainbow, 24.0f);
 
 		ui.fillRect({ 100.0f, 348.0f, 180.0f, 100.0f }, fade, 24.0f);
+		ui.image({ 680.0f, 224.0f, 128.0f, 128.0f }, texture);
+		ui.image({ 830.0f, 224.0f, 128.0f, 128.0f }, texture, orbis::Color::hex(0x66CCFF, 0.75f));
 		ui.line({ 304.0f, 398.0f }, { 528.0f, 398.0f }, orbis::Color::hex(0xFF0000), 2.0f);
-
 
 		ui.render();
 

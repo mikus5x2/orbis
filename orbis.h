@@ -108,6 +108,22 @@ namespace orbis
 		Color bottomLeft;
 	};
 
+	struct Image
+	{
+		std::uint32_t width = 0;
+		std::uint32_t height = 0;
+		std::vector<std::uint8_t> pixels;
+	};
+
+	struct Texture
+	{
+		std::uintptr_t id = 0;
+		std::uint32_t width = 0;
+		std::uint32_t height = 0;
+	};
+
+	Image loadImage(const char* path);
+
 	struct Theme
 	{
 		struct Colors
@@ -188,6 +204,7 @@ namespace orbis
 		void fillCircle(Vec2 center, float radius, Color innerColor, Color outerColor);
 		void strokeCircle(Vec2 center, float radius, Color color, float thickness = 1.0f);
 		void strokeCircle(Vec2 center, float radius, Color innerColor, Color outerColor, float thickness = 1.0f);
+		void image(Rect rect, Texture texture, Color tint = { 1.0f, 1.0f, 1.0f, 1.0f });
 		void setDisplaySize(Vec2 size) noexcept;
 		const DrawData& drawData() const noexcept;
 		float scale() const noexcept;

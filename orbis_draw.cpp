@@ -11,6 +11,7 @@ namespace orbis::detail
 	{
 		constexpr float kPi = std::numbers::pi_v<float>;
 		constexpr float kAaSize = 1.0f;
+		constexpr Vec2 kWhiteUv{ 0.0f, 0.0f };
 		constexpr int kMaxCornerSegments = 32;
 		constexpr int kMaxPathPoints = 4 * (kMaxCornerSegments + 1);
 
@@ -26,11 +27,9 @@ namespace orbis::detail
 			std::uint32_t bottomLeft;
 		};
 
-		constexpr Vec2 kWhiteUv{ 0.0f, 0.0f };
-
-		void addVertex(DrawData& data, Vec2 position, std::uint32_t color) // fix uvs before adding textures
+		void addVertex(DrawData& data, Vec2 position, std::uint32_t color)
 		{
-			data.vertices.push_back({ position, kWhiteUv, color }); 
+			data.vertices.push_back({ position, kWhiteUv, color });
 		}
 
 		void addTriangle(DrawData& data, std::uint32_t a, std::uint32_t b, std::uint32_t c)
@@ -317,6 +316,23 @@ namespace orbis::detail
 		addQuad(data, quad, topLeft, topRight, bottomRight, bottomLeft);
 	}
 
+	void addImage(DrawData& data, Rect rect, std::uint32_t color)
+	{
+		const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
+		const float left = rect.x;
+		const float top = rect.y;
+		const float right = rect.right();
+		const float bottom = rect.bottom();
+
+		data.vertices.push_back({ { left, top }, { 0.0f, 0.0f }, color });
+		data.vertices.push_back({ { right, top }, { 1.0f, 0.0f }, color });
+		data.vertices.push_back({ { right, bottom }, { 1.0f, 1.0f }, color });
+		data.vertices.push_back({ { left, bottom }, { 0.0f, 1.0f }, color });
+
+		addTriangle(data, baseVertex + 0, baseVertex + 1, baseVertex + 2);
+		addTriangle(data, baseVertex + 0, baseVertex + 2, baseVertex + 3);
+	}
+
 	void addSegment(DrawData& data, Vec2 from, Vec2 to, std::uint32_t fromColor, std::uint32_t toColor, float halfThickness)
 	{
 		const float dx = to.x - from.x;
@@ -479,7 +495,7 @@ namespace orbis::detail
 		}
 	}
 
-	void addCommand(DrawData& data, Vec2 displaySize, std::uint32_t indexCount)
+	void addCommand(DrawData& data, Vec2 displaySize, std::uint32_t indexCount, std::uintptr_t textureId)
 	{
 		const Rect clip{ 0.0f, 0.0f, displaySize.x, displaySize.y };
 		const auto offset = static_cast<std::uint32_t>(data.indices.size()) - indexCount;
@@ -487,7 +503,7 @@ namespace orbis::detail
 		if (!data.commands.empty())
 		{
 			auto& last = data.commands.back();
-			if (last.textureId == 0 &&
+			if (last.textureId == textureId &&
 				last.clipRect.x == clip.x && last.clipRect.y == clip.y &&
 				last.clipRect.width == clip.width && last.clipRect.height == clip.height)
 			{
@@ -497,6 +513,6 @@ namespace orbis::detail
 		}
 
 		data.commands.push_back({ .indexOffset = offset, .indexCount = indexCount,
-								  .clipRect = clip, .textureId = 0 });
+								  .clipRect = clip, .textureId = textureId });
 	}
 }

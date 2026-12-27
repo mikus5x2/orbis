@@ -10,13 +10,13 @@ namespace orbis
 		float scale = 1.0f;
 
 		template <typename Emit>
-		void submit(Emit&& emit)
+		void submit(Emit&& emit, std::uintptr_t textureId = 0)
 		{
 			const auto before = data.indices.size();
 			emit(data);
 			const auto count = static_cast<std::uint32_t>(data.indices.size() - before);
 			if (count != 0)
-				detail::addCommand(data, displaySize, count);
+				detail::addCommand(data, displaySize, count, textureId);
 		}
 	};
 
@@ -174,6 +174,17 @@ namespace orbis
 		{
 			detail::addStrokeCircle(data, center, radius, thickness, innerColor.packed(), outerColor.packed());
 		});
+	}
+
+	void Context::image(Rect rect, Texture texture, Color tint)
+	{
+		if (rect.width <= 0.0f || rect.height <= 0.0f || texture.id == 0)
+			return;
+
+		impl->submit([&](DrawData& data)
+		{
+			detail::addImage(data, rect, tint.packed());
+		}, texture.id);
 	}
 
 	void Context::setDisplaySize(Vec2 size) noexcept

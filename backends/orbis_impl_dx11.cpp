@@ -40,9 +40,12 @@ PSInput vsMain(VSInput input)
 	return output;
 }
 
+Texture2D texture0 : register(t0);
+SamplerState sampler0 : register(s0);
+
 float4 psMain(PSInput input) : SV_TARGET
 {
-	return input.color;
+	return input.color * texture0.Sample(sampler0, input.uv);
 }
 )";
 
@@ -86,7 +89,9 @@ float4 psMain(PSInput input) : SV_TARGET
 			&& depthStencilState.Get() != nullptr
 			&& constantBuffer.Get() != nullptr
 			&& vertexBuffer.Get() != nullptr
-			&& indexBuffer.Get() != nullptr;
+			&& indexBuffer.Get() != nullptr
+			&& whiteTexture.Get() != nullptr
+			&& samplerState.Get() != nullptr;
 	}
 
 	void D3D11Backend::draw(const DrawData& data)
@@ -119,6 +124,7 @@ float4 psMain(PSInput input) : SV_TARGET
 		deviceContext->HSSetShader(nullptr, nullptr, 0);
 		deviceContext->DSSetShader(nullptr, nullptr, 0);
 		deviceContext->PSSetShader(pixelShader.Get(), nullptr, 0);
+		deviceContext->PSSetSamplers(0, 1, samplerState.GetAddressOf());
 
 		for (const DrawCommand& command : data.commands)
 		{
@@ -132,9 +138,63 @@ float4 psMain(PSInput input) : SV_TARGET
 				static_cast<LONG>(command.clipRect.bottom())
 			};
 
+			ID3D11ShaderResourceView* view = whiteTexture.Get();
+			if (command.textureId != 0 && command.textureId <= textures.size())
+			{
+				const auto& texture = textures[static_cast<std::size_t>(command.textureId - 1)];
+				if (texture)
+					view = texture.Get();
+			}
+
 			deviceContext->RSSetScissorRects(1, &scissor);
+			deviceContext->PSSetShaderResources(0, 1, &view);
 			deviceContext->DrawIndexed(command.indexCount, command.indexOffset, 0);
 		}
+	}
+
+	Texture D3D11Backend::createTexture(const Image& image)
+	{
+		if (!device || image.width == 0 || image.height == 0)
+			return {};
+
+		const std::size_t expected = static_cast<std::size_t>(image.width) * image.height * 4;
+		if (image.pixels.size() < expected)
+			return {};
+
+		auto view = createTextureView(image.pixels.data(), image.width, image.height);
+		if (!view)
+			return {};
+
+		textures.push_back(std::move(view));
+		return { static_cast<std::uintptr_t>(textures.size()), image.width, image.height };
+	}
+
+	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> D3D11Backend::createTextureView(
+		const std::uint8_t* pixels, UINT width, UINT height)
+	{
+		D3D11_TEXTURE2D_DESC textureDesc{};
+		textureDesc.Width = width;
+		textureDesc.Height = height;
+		textureDesc.MipLevels = 1;
+		textureDesc.ArraySize = 1;
+		textureDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		textureDesc.SampleDesc.Count = 1;
+		textureDesc.Usage = D3D11_USAGE_IMMUTABLE;
+		textureDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+		D3D11_SUBRESOURCE_DATA initialData{};
+		initialData.pSysMem = pixels;
+		initialData.SysMemPitch = width * 4;
+
+		Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+		if (FAILED(device->CreateTexture2D(&textureDesc, &initialData, texture.GetAddressOf())))
+			return {};
+
+		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
+		if (FAILED(device->CreateShaderResourceView(texture.Get(), nullptr, view.GetAddressOf())))
+			return {};
+
+		return view;
 	}
 
 	bool D3D11Backend::createVertexBuffer(UINT capacity)
@@ -294,6 +354,22 @@ float4 psMain(PSInput input) : SV_TARGET
 		bufferDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
 
 		if (FAILED(device->CreateBuffer(&bufferDesc, nullptr, constantBuffer.GetAddressOf())))
+			return false;
+
+		const std::uint8_t whitePixel[4] = { 255, 255, 255, 255 };
+		whiteTexture = createTextureView(whitePixel, 1, 1);
+		if (!whiteTexture)
+			return false;
+
+		D3D11_SAMPLER_DESC samplerDesc{};
+		samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+		samplerDesc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+		samplerDesc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+		samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+		samplerDesc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+		samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
+
+		if (FAILED(device->CreateSamplerState(&samplerDesc, samplerState.GetAddressOf())))
 			return false;
 
 		D3D11_RASTERIZER_DESC rasterizerDesc{};

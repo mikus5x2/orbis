@@ -26,9 +26,12 @@ namespace orbis
 
 		bool valid() const noexcept;
 		void draw(const DrawData& data);
+		Texture createTexture(const Image& image);
 
 	private:
 		bool createDeviceObjects();
+		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> createTextureView(
+			const std::uint8_t* pixels, UINT width, UINT height);
 		bool createVertexBuffer(UINT capacity);
 		bool createIndexBuffer(UINT capacity);
 		bool updateVertexBuffer(const std::vector<Vertex>& vertices);
@@ -46,6 +49,9 @@ namespace orbis
 		Microsoft::WRL::ComPtr<ID3D11Buffer> constantBuffer;
 		Microsoft::WRL::ComPtr<ID3D11Buffer> vertexBuffer;
 		Microsoft::WRL::ComPtr<ID3D11Buffer> indexBuffer;
+		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> whiteTexture;
+		Microsoft::WRL::ComPtr<ID3D11SamplerState> samplerState;
+		std::vector<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>> textures;
 		UINT vertexCapacity = 0;
 		UINT indexCapacity = 0;
 	};
