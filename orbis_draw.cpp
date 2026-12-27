@@ -27,9 +27,16 @@ namespace orbis::detail
 			std::uint32_t bottomLeft;
 		};
 
+		void addVertex(DrawData& data, Vec2 position, Vec2 uv, std::uint32_t color)
+		{
+			data.vertices.push_back({ position, uv, color });
+		}
+
+		// always white pixel
+
 		void addVertex(DrawData& data, Vec2 position, std::uint32_t color)
 		{
-			data.vertices.push_back({ position, kWhiteUv, color });
+			addVertex(data, position, kWhiteUv, color);
 		}
 
 		void addTriangle(DrawData& data, std::uint32_t a, std::uint32_t b, std::uint32_t c)
@@ -324,10 +331,10 @@ namespace orbis::detail
 		const float right = rect.right();
 		const float bottom = rect.bottom();
 
-		data.vertices.push_back({ { left, top }, { 0.0f, 0.0f }, color });
-		data.vertices.push_back({ { right, top }, { 1.0f, 0.0f }, color });
-		data.vertices.push_back({ { right, bottom }, { 1.0f, 1.0f }, color });
-		data.vertices.push_back({ { left, bottom }, { 0.0f, 1.0f }, color });
+		addVertex(data, { left, top }, { 0.0f, 0.0f }, color);
+		addVertex(data, { right, top }, { 1.0f, 0.0f }, color);
+		addVertex(data, { right, bottom }, { 1.0f, 1.0f }, color);
+		addVertex(data, { left, bottom }, { 0.0f, 1.0f }, color);
 
 		addTriangle(data, baseVertex + 0, baseVertex + 1, baseVertex + 2);
 		addTriangle(data, baseVertex + 0, baseVertex + 2, baseVertex + 3);
