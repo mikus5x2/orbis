@@ -30,6 +30,7 @@ namespace orbis
 		bool handleMessage(UINT message, WPARAM wParam, LPARAM lParam);
 		std::string clipboardText() const;
 		bool setClipboardText(std::string_view text) const;
+		void setOverlayMode(bool enabled);
 
 	private:
 		void updateMousePosition(LPARAM lParam);

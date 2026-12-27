@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <string>
 
 namespace orbis
@@ -126,15 +127,24 @@ namespace orbis
 		Vec2 whiteUv{ 0.5f, 0.5f };
 		Vec2 mousePosition;
 		std::uint8_t mouseButtons = 0;
+		std::uint8_t mouseButtonsPressed = 0;
+		std::uint8_t mouseButtonsReleased = 0;
+		std::uint8_t pendingMouseButtonsPressed = 0;
+		std::uint8_t pendingMouseButtonsReleased = 0;
 		float mouseWheelDelta = 0.0f;
 		std::array<std::uint8_t, kKeyStateCount> keysDown{};
 		std::array<std::uint8_t, kKeyStateCount> keysPressed{};
 		std::array<std::uint8_t, kKeyStateCount> keysReleased{};
 		std::array<std::uint8_t, kKeyStateCount> pendingKeysPressed{};
 		std::array<std::uint8_t, kKeyStateCount> pendingKeysReleased{};
+		std::array<float, kKeyStateCount> keyDownDurations{};
+		std::chrono::steady_clock::time_point lastFrameTime{};
+		bool hasFrameTime = false;
 		std::string textInput;
 		std::string pendingTextInput;
 		Cursor cursorShape = Cursor::arrow;
+		bool wantCaptureMouse = false;
+		bool wantCaptureKeyboard = false;
 		std::vector<Rect> clipStack;
 
 		Rect currentClip() const
@@ -184,6 +194,26 @@ namespace orbis
 
 	void Context::newFrame()
 	{
+		const auto now = std::chrono::steady_clock::now();
+		const float delta = impl->hasFrameTime
+			? std::chrono::duration<float>(now - impl->lastFrameTime).count()
+			: 0.0f;
+		impl->lastFrameTime = now;
+		impl->hasFrameTime = true;
+		for (std::size_t i = 0; i < kKeyStateCount; ++i)
+		{
+			if (impl->keysDown[i] != 0)
+				impl->keyDownDurations[i] += delta;
+			else
+				impl->keyDownDurations[i] = 0.0f;
+		}
+
+		impl->wantCaptureMouse = false;
+		impl->wantCaptureKeyboard = false;
+		impl->mouseButtonsPressed = impl->pendingMouseButtonsPressed;
+		impl->mouseButtonsReleased = impl->pendingMouseButtonsReleased;
+		impl->pendingMouseButtonsPressed = 0;
+		impl->pendingMouseButtonsReleased = 0;
 		impl->keysPressed = impl->pendingKeysPressed;
 		impl->keysReleased = impl->pendingKeysReleased;
 		impl->pendingKeysPressed.fill(0);
@@ -495,6 +525,16 @@ namespace orbis
 		return (impl->mouseButtons & mouseButtonMask(button)) != 0;
 	}
 
+	bool Context::mouseButtonPressed(MouseButton button) const noexcept
+	{
+		return (impl->mouseButtonsPressed & mouseButtonMask(button)) != 0;
+	}
+
+	bool Context::mouseButtonReleased(MouseButton button) const noexcept
+	{
+		return (impl->mouseButtonsReleased & mouseButtonMask(button)) != 0;
+	}
+
 	float Context::mouseWheel() const noexcept
 	{
 		return impl->mouseWheelDelta;
@@ -518,6 +558,26 @@ namespace orbis
 		return index < kKeyStateCount && impl->keysReleased[index] != 0;
 	}
 
+	float Context::keyDownDuration(Key key) const noexcept
+	{
+		const auto index = static_cast<std::size_t>(key);
+		return index < kKeyStateCount ? impl->keyDownDurations[index] : 0.0f;
+	}
+
+	KeyMods Context::keyMods() const noexcept
+	{
+		std::uint8_t mods = 0;
+		if (keyDown(Key::leftControl) || keyDown(Key::rightControl))
+			mods |= static_cast<std::uint8_t>(KeyMods::ctrl);
+		if (keyDown(Key::leftShift) || keyDown(Key::rightShift))
+			mods |= static_cast<std::uint8_t>(KeyMods::shift);
+		if (keyDown(Key::leftAlt) || keyDown(Key::rightAlt))
+			mods |= static_cast<std::uint8_t>(KeyMods::alt);
+		if (keyDown(Key::leftSuper) || keyDown(Key::rightSuper))
+			mods |= static_cast<std::uint8_t>(KeyMods::super);
+		return static_cast<KeyMods>(mods);
+	}
+
 	std::string_view Context::textInput() const noexcept
 	{
 		return impl->textInput;
@@ -528,6 +588,16 @@ namespace orbis
 		return impl->cursorShape;
 	}
 
+	bool Context::wantCaptureMouse() const noexcept
+	{
+		return impl->wantCaptureMouse;
+	}
+
+	bool Context::wantCaptureKeyboard() const noexcept
+	{
+		return impl->wantCaptureKeyboard;
+	}
+
 	void Context::setMousePosition(Vec2 position) noexcept
 	{
 		impl->mousePosition = position;
@@ -536,10 +606,20 @@ namespace orbis
 	void Context::setMouseButtonDown(MouseButton button, bool down) noexcept
 	{
 		const std::uint8_t mask = mouseButtonMask(button);
+		const bool wasDown = (impl->mouseButtons & mask) != 0;
+		if (mask == 0 || down == wasDown)
+			return;
+
 		if (down)
+		{
 			impl->mouseButtons |= mask;
+			impl->pendingMouseButtonsPressed |= mask;
+		}
 		else
+		{
 			impl->mouseButtons &= static_cast<std::uint8_t>(~mask);
+			impl->pendingMouseButtonsReleased |= mask;
+		}
 	}
 
 	void Context::setMouseWheel(float delta) noexcept
@@ -575,5 +655,15 @@ namespace orbis
 	void Context::setCursor(Cursor cursor) noexcept
 	{
 		impl->cursorShape = cursor;
+	}
+
+	void Context::setWantCaptureMouse(bool value) noexcept
+	{
+		impl->wantCaptureMouse = value;
+	}
+
+	void Context::setWantCaptureKeyboard(bool value) noexcept
+	{
+		impl->wantCaptureKeyboard = value;
 	}
 }

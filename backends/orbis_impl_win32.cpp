@@ -269,6 +269,28 @@ namespace orbis
 		return success;
 	}
 
+	void Win32Backend::setOverlayMode(bool enabled)
+	{
+		if (!hwnd)
+			return;
+
+		const LONG_PTR current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+		const LONG_PTR flags = static_cast<LONG_PTR>(WS_EX_LAYERED | WS_EX_TRANSPARENT);
+		const LONG_PTR updated = enabled ? (current | flags) : (current & ~flags);
+		if (updated == current)
+			return;
+
+		SetWindowLongPtrW(hwnd, GWL_EXSTYLE, updated);
+		SetWindowPos(
+			hwnd,
+			nullptr,
+			0,
+			0,
+			0,
+			0,
+			SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+	}
+
 	void Win32Backend::newFrame()
 	{
 		RECT rect{};

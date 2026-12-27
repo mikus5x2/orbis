@@ -127,6 +127,25 @@ namespace orbis
 		numpadMultiply, numpadAdd, numpadSubtract, numpadDecimal, numpadDivide
 	};
 
+	enum class KeyMods : std::uint8_t
+	{
+		none = 0,
+		ctrl = 1u << 0,
+		shift = 1u << 1,
+		alt = 1u << 2,
+		super = 1u << 3
+	};
+
+	constexpr KeyMods operator|(KeyMods a, KeyMods b) noexcept
+	{
+		return static_cast<KeyMods>(static_cast<std::uint8_t>(a) | static_cast<std::uint8_t>(b));
+	}
+
+	constexpr KeyMods operator&(KeyMods a, KeyMods b) noexcept
+	{
+		return static_cast<KeyMods>(static_cast<std::uint8_t>(a) & static_cast<std::uint8_t>(b));
+	}
+
 	enum class Cursor : std::uint8_t
 	{
 		arrow,
@@ -291,18 +310,26 @@ namespace orbis
 		void setScale(float value) noexcept;
 		Vec2 mousePosition() const noexcept;
 		bool mouseButtonDown(MouseButton button) const noexcept;
+		bool mouseButtonPressed(MouseButton button) const noexcept;
+		bool mouseButtonReleased(MouseButton button) const noexcept;
 		float mouseWheel() const noexcept;
 		bool keyDown(Key key) const noexcept;
 		bool keyPressed(Key key) const noexcept;
 		bool keyReleased(Key key) const noexcept;
+		float keyDownDuration(Key key) const noexcept;
+		KeyMods keyMods() const noexcept;
 		std::string_view textInput() const noexcept;
 		Cursor cursor() const noexcept;
+		bool wantCaptureMouse() const noexcept;
+		bool wantCaptureKeyboard() const noexcept;
 		void setMousePosition(Vec2 position) noexcept;
 		void setMouseButtonDown(MouseButton button, bool down) noexcept;
 		void setMouseWheel(float delta) noexcept;
 		void setKeyDown(Key key, bool down) noexcept;
 		void addTextInput(std::uint32_t codepoint);
 		void setCursor(Cursor cursor) noexcept;
+		void setWantCaptureMouse(bool value) noexcept;
+		void setWantCaptureKeyboard(bool value) noexcept;
 
 		Context(const Context&) = delete;
 		Context& operator=(const Context&) = delete;

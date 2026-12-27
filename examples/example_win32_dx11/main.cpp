@@ -282,11 +282,14 @@ int main()
 	};
 
 	orbis::Gradient fade{
-	.topLeft = orbis::Color::hex(0x7B8FCB, 1.0f),
-	.topRight = orbis::Color::hex(0x7B8FCB, 0.0f),
-	.bottomRight = orbis::Color::hex(0x7B8FCB, 0.0f),
-	.bottomLeft = orbis::Color::hex(0x7B8FCB, 1.0f)
+		.topLeft = orbis::Color::hex(0x7B8FCB, 1.0f),
+		.topRight = orbis::Color::hex(0x7B8FCB, 0.0f),
+		.bottomRight = orbis::Color::hex(0x7B8FCB, 0.0f),
+		.bottomLeft = orbis::Color::hex(0x7B8FCB, 1.0f)
 	};
+
+	bool overlay = false;
+	bool holdSpaceHandled = false;
 
 	int exitCode = 0;
 	bool running = true;
@@ -314,7 +317,37 @@ int main()
 		platform.newFrame();
 		ui.newFrame();
 
-		ui.fillRect({ 100.0f, 100.0f, 100.0f, 100.0f }, orbis::Color::hex(0x00CC88));
+		if (ui.keyPressed(orbis::Key::f1))
+		{
+			overlay = !overlay;
+			platform.setOverlayMode(overlay);
+		}
+
+		const orbis::Vec2 mouse = ui.mousePosition();
+		const bool hoverCaptureArea = mouse.x >= 100.0f && mouse.x <= 200.0f
+			&& mouse.y >= 100.0f && mouse.y <= 200.0f;
+		ui.setWantCaptureMouse(hoverCaptureArea);
+		ui.setWantCaptureKeyboard(hoverCaptureArea);
+
+		if (ui.keyDown(orbis::Key::space))
+		{
+			if (!holdSpaceHandled && ui.keyDownDuration(orbis::Key::space) >= 0.5f)
+			{
+				holdSpaceHandled = true;
+				std::printf("SPACE held >= 0.5s, mods: ctrl=%d shift=%d alt=%d super=%d\n",
+					ui.keyMods() == orbis::KeyMods::ctrl,
+					ui.keyMods() == orbis::KeyMods::shift,
+					ui.keyMods() == orbis::KeyMods::alt,
+					ui.keyMods() == orbis::KeyMods::super);
+			}
+		}
+		else
+		{
+			holdSpaceHandled = false;
+		}
+
+		ui.fillRect({ 100.0f, 100.0f, 100.0f, 100.0f },
+			hoverCaptureArea ? orbis::Color::hex(0xFF8800) : orbis::Color::hex(0x00CC88));
 		ui.strokeRect({ 224.0f, 100.0f, 100.0f, 100.0f }, orbis::Color::hex(0xFFFFFF), 3.0f);
 		ui.fillCircle({ 398.0f, 150.0f }, 50.0f, orbis::Color::hex(0x00CC88));
 		ui.strokeCircle({ 522.0f, 150.0f }, 50.0f, orbis::Color::hex(0xFFFFFF), 3.0f);
@@ -333,9 +366,8 @@ int main()
 		ui.text({ 108.0f, 484.0f }, "Orbis text rendering", bodyFont, fontAtlasTexture, orbis::Color::hex(0xFFFFFF));
 		ui.text({ 100.0f, 524.0f }, iconText, iconFont, fontAtlasTexture, orbis::Color::hex(0xFFFFFF));
 
-		const orbis::Vec2 mouse = ui.mousePosition();
 		char mouseText[64]{};
-		std::snprintf(mouseText, sizeof(mouseText), "Mouse: %.0f, %.0f", mouse.x, mouse.y);
+		std::snprintf(mouseText, sizeof(mouseText), "mouse: %.0f, %.0f", mouse.x, mouse.y);
 		ui.text({ 100.0f, 584.0f }, mouseText, bodyFont, fontAtlasTexture, orbis::Color::hex(0xFFFFFF));
 
 		orbis::Color white = orbis::Color::hex(0xFFFFFF);
@@ -347,8 +379,17 @@ int main()
 
 		wheelTotal += ui.mouseWheel();
 		char wheelText[64]{};
-		std::snprintf(wheelText, sizeof(wheelText), "Wheel: %.2f", wheelTotal);
+		std::snprintf(wheelText, sizeof(wheelText), "wheel: %.2f", wheelTotal);
 		ui.text({ 100.0f, 660.0f }, wheelText, bodyFont, fontAtlasTexture, white);
+
+		char infoText[128]{};
+		std::snprintf(infoText, sizeof(infoText),
+			"overlay:%d captureM:%d captureK:%d mods:%d",
+			overlay ? 1 : 0,
+			ui.wantCaptureMouse() ? 1 : 0,
+			ui.wantCaptureKeyboard() ? 1 : 0,
+			static_cast<int>(ui.keyMods()));
+		ui.text({ 100.0f, 700.0f }, infoText, bodyFont, fontAtlasTexture, orbis::Color::hex(0xFFCC00));
 
 		ui.render();
 
