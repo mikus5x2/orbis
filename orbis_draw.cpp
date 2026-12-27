@@ -12,6 +12,9 @@ namespace orbis::detail
 		constexpr float kPi = std::numbers::pi_v<float>;
 		constexpr float kAaSize = 1.0f;
 		constexpr Vec2 kWhiteUv{ 0.0f, 0.0f };
+		constexpr float kArcTolerance = 0.1f;
+		constexpr int kMinArcSegments = 16;
+		constexpr int kMaxArcSegments = 256;
 		constexpr int kMaxCornerSegments = 32;
 		constexpr int kMaxPathPoints = 4 * (kMaxCornerSegments + 1);
 
@@ -176,8 +179,9 @@ namespace orbis::detail
 
 		int arcSegments(float radius)
 		{
-			const float scaled = std::ceil(radius * 0.5f);
-			return static_cast<int>(std::clamp(scaled, 8.0f, 128.0f));
+			const float step = 2.0f * std::acos(std::clamp(1.0f - kArcTolerance / radius, -1.0f, 1.0f));
+			const float count = std::ceil(kPi * 2.0f / step);
+			return static_cast<int>(std::clamp(count, static_cast<float>(kMinArcSegments), static_cast<float>(kMaxArcSegments)));
 		}
 
 		template <typename ColorAt>
@@ -502,9 +506,8 @@ namespace orbis::detail
 		}
 	}
 
-	void addCommand(DrawData& data, Vec2 displaySize, std::uint32_t indexCount, std::uintptr_t textureId)
+	void addCommand(DrawData& data, Rect clip, std::uint32_t indexCount, std::uintptr_t textureId)
 	{
-		const Rect clip{ 0.0f, 0.0f, displaySize.x, displaySize.y };
 		const auto offset = static_cast<std::uint32_t>(data.indices.size()) - indexCount;
 
 		if (!data.commands.empty())

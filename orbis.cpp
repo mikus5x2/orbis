@@ -8,6 +8,14 @@ namespace orbis
 		DrawData data;
 		Vec2 displaySize;
 		float scale = 1.0f;
+		std::vector<Rect> clipStack;
+
+		Rect currentClip() const
+		{
+			if (!clipStack.empty())
+				return clipStack.back();
+			return { 0.0f, 0.0f, displaySize.x, displaySize.y };
+		}
 
 		template <typename Emit>
 		void submit(Emit&& emit, std::uintptr_t textureId = 0)
@@ -16,7 +24,7 @@ namespace orbis
 			emit(data);
 			const auto count = static_cast<std::uint32_t>(data.indices.size() - before);
 			if (count != 0)
-				detail::addCommand(data, displaySize, count, textureId);
+				detail::addCommand(data, currentClip(), count, textureId);
 		}
 	};
 
@@ -29,6 +37,7 @@ namespace orbis
 
 	void Context::newFrame()
 	{
+		impl->clipStack.clear();
 		impl->data.displaySize = impl->displaySize;
 		impl->data.vertices.clear();
 		impl->data.indices.clear();
@@ -185,6 +194,17 @@ namespace orbis
 		{
 			detail::addImage(data, rect, tint.packed());
 		}, texture.id);
+	}
+
+	void Context::pushClipRect(Rect rect)
+	{
+		impl->clipStack.push_back(rect.intersect(impl->currentClip()));
+	}
+
+	void Context::popClipRect()
+	{
+		if (!impl->clipStack.empty())
+			impl->clipStack.pop_back();
 	}
 
 	void Context::setDisplaySize(Vec2 size) noexcept

@@ -205,6 +205,8 @@ namespace orbis
 		void strokeCircle(Vec2 center, float radius, Color color, float thickness = 1.0f);
 		void strokeCircle(Vec2 center, float radius, Color innerColor, Color outerColor, float thickness = 1.0f);
 		void image(Rect rect, Texture texture, Color tint = { 1.0f, 1.0f, 1.0f, 1.0f });
+		void pushClipRect(Rect rect);
+		void popClipRect();
 		void setDisplaySize(Vec2 size) noexcept;
 		const DrawData& drawData() const noexcept;
 		float scale() const noexcept;

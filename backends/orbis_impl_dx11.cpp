@@ -1,5 +1,7 @@
 #include "orbis_impl_dx11.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <d3dcompiler.h>
@@ -131,12 +133,17 @@ float4 psMain(PSInput input) : SV_TARGET
 			if (command.indexCount == 0)
 				continue;
 
+			const LONG width = static_cast<LONG>(data.displaySize.x);
+			const LONG height = static_cast<LONG>(data.displaySize.y);
 			const D3D11_RECT scissor{
-				static_cast<LONG>(command.clipRect.x),
-				static_cast<LONG>(command.clipRect.y),
-				static_cast<LONG>(command.clipRect.right()),
-				static_cast<LONG>(command.clipRect.bottom())
+				std::clamp(static_cast<LONG>(std::floor(command.clipRect.x)), 0L, width),
+				std::clamp(static_cast<LONG>(std::floor(command.clipRect.y)), 0L, height),
+				std::clamp(static_cast<LONG>(std::ceil(command.clipRect.right())), 0L, width),
+				std::clamp(static_cast<LONG>(std::ceil(command.clipRect.bottom())), 0L, height)
 			};
+
+			if (scissor.left >= scissor.right || scissor.top >= scissor.bottom)
+				continue;
 
 			ID3D11ShaderResourceView* view = whiteTexture.Get();
 			if (command.textureId != 0 && command.textureId <= textures.size())

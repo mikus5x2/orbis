@@ -15,5 +15,5 @@ namespace orbis::detail
 	void addRoundedRectStroke(DrawData& data, Rect rect, float rounding, float thickness, const Gradient& gradient);
 	void addFillCircle(DrawData& data, Vec2 center, float radius, std::uint32_t innerColor, std::uint32_t outerColor);
 	void addStrokeCircle(DrawData& data, Vec2 center, float radius, float thickness, std::uint32_t innerColor, std::uint32_t outerColor);
-	void addCommand(DrawData& data, Vec2 displaySize, std::uint32_t indexCount, std::uintptr_t textureId);
+	void addCommand(DrawData& data, Rect clip, std::uint32_t indexCount, std::uintptr_t textureId);
 }

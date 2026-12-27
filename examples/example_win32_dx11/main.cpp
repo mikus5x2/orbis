@@ -243,6 +243,13 @@ int main()
 		ui.image({ 830.0f, 224.0f, 128.0f, 128.0f }, texture, orbis::Color::hex(0x66CCFF, 0.75f));
 		ui.line({ 304.0f, 398.0f }, { 528.0f, 398.0f }, orbis::Color::hex(0xFF0000), 2.0f);
 
+		ui.pushClipRect({ 100.0f, 480.0f, 180.0f, 80.0f });
+		ui.fillRect({ 60.0f, 460.0f, 260.0f, 120.0f }, orbis::Color::hex(0x00CC88));
+		ui.pushClipRect({ 160.0f, 500.0f, 80.0f, 40.0f });
+		ui.fillRect({ 120.0f, 490.0f, 230.0f, 60.0f }, orbis::Color::hex(0xFFFFFF));
+		ui.popClipRect();
+		ui.popClipRect();
+
 		ui.render();
 
 		state.d3d.context->OMSetRenderTargets(1, state.d3d.renderTargetView.GetAddressOf(), nullptr);
