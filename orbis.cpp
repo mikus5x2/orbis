@@ -81,6 +81,8 @@ namespace orbis
 		DrawData data;
 		Vec2 displaySize;
 		float scale = 1.0f;
+		std::uintptr_t atlasTextureId = 0;
+		Vec2 whiteUv{ 0.5f, 0.5f };
 		std::vector<Rect> clipStack;
 
 		Rect currentClip() const
@@ -101,13 +103,23 @@ namespace orbis
 		}
 
 		template <typename Emit>
-		void submit(Emit&& emit, std::uintptr_t textureId = 0)
+		void submit(Emit&& emit, std::uintptr_t textureId)
 		{
+			const Rect clip = currentClip();
+			if (clip.width <= 0.0f || clip.height <= 0.0f)
+				return;
+
 			const auto before = data.indices.size();
 			emit(data);
 			const auto count = static_cast<std::uint32_t>(data.indices.size() - before);
 			if (count != 0)
-				detail::addCommand(data, currentClip(), count, textureId);
+				detail::addCommand(data, clip, count, textureId);
+		}
+
+		template <typename Emit>
+		void submitShape(Emit&& emit)
+		{
+			submit(emit, atlasTextureId);
 		}
 	};
 
@@ -138,12 +150,12 @@ namespace orbis
 
 		const Rect scaledRect = impl->toPixels(rect);
 		const float scaledRounding = rounding * impl->scale;
-		impl->submit([&](DrawData& data)
+		impl->submitShape([&](DrawData& data)
 		{
 			if (scaledRounding <= 0.0f)
-				detail::addQuad(data, scaledRect, color.packed());
+				detail::addQuad(data, scaledRect, color.packed(), impl->whiteUv);
 			else
-				detail::addRoundedRectFill(data, scaledRect, scaledRounding, color.packed());
+				detail::addRoundedRectFill(data, scaledRect, scaledRounding, color.packed(), impl->whiteUv);
 		});
 	}
 
@@ -154,12 +166,12 @@ namespace orbis
 
 		const Rect scaledRect = impl->toPixels(rect);
 		const float scaledRounding = rounding * impl->scale;
-		impl->submit([&](DrawData& data)
+		impl->submitShape([&](DrawData& data)
 		{
 			if (scaledRounding <= 0.0f)
-				detail::addQuad(data, scaledRect, gradient);
+				detail::addQuad(data, scaledRect, gradient, impl->whiteUv);
 			else
-				detail::addRoundedRectFill(data, scaledRect, scaledRounding, gradient);
+				detail::addRoundedRectFill(data, scaledRect, scaledRounding, gradient, impl->whiteUv);
 		});
 	}
 
@@ -178,19 +190,19 @@ namespace orbis
 		const float scaledThickness = thickness * impl->scale;
 		const float scaledRounding = rounding * impl->scale;
 		const std::uint32_t packedColor = color.packed();
-		impl->submit([&](DrawData& data)
+		impl->submitShape([&](DrawData& data)
 		{
 			if (scaledRounding <= 0.0f)
 			{
 				const float innerHeight = scaledRect.height - scaledThickness * 2.0f;
-				detail::addQuad(data, { scaledRect.x, scaledRect.y, scaledRect.width, scaledThickness }, packedColor);
-				detail::addQuad(data, { scaledRect.x, scaledRect.bottom() - scaledThickness, scaledRect.width, scaledThickness }, packedColor);
-				detail::addQuad(data, { scaledRect.x, scaledRect.y + scaledThickness, scaledThickness, innerHeight }, packedColor);
-				detail::addQuad(data, { scaledRect.right() - scaledThickness, scaledRect.y + scaledThickness, scaledThickness, innerHeight }, packedColor);
+				detail::addQuad(data, { scaledRect.x, scaledRect.y, scaledRect.width, scaledThickness }, packedColor, impl->whiteUv);
+				detail::addQuad(data, { scaledRect.x, scaledRect.bottom() - scaledThickness, scaledRect.width, scaledThickness }, packedColor, impl->whiteUv);
+				detail::addQuad(data, { scaledRect.x, scaledRect.y + scaledThickness, scaledThickness, innerHeight }, packedColor, impl->whiteUv);
+				detail::addQuad(data, { scaledRect.right() - scaledThickness, scaledRect.y + scaledThickness, scaledThickness, innerHeight }, packedColor, impl->whiteUv);
 			}
 			else
 			{
-				detail::addRoundedRectStroke(data, scaledRect, scaledRounding, scaledThickness, packedColor);
+				detail::addRoundedRectStroke(data, scaledRect, scaledRounding, scaledThickness, packedColor, impl->whiteUv);
 			}
 		});
 	}
@@ -209,19 +221,19 @@ namespace orbis
 		const Rect scaledRect = impl->toPixels(rect);
 		const float scaledThickness = thickness * impl->scale;
 		const float scaledRounding = rounding * impl->scale;
-		impl->submit([&](DrawData& data)
+		impl->submitShape([&](DrawData& data)
 		{
 			if (scaledRounding <= 0.0f)
 			{
 				const float innerHeight = scaledRect.height - scaledThickness * 2.0f;
-				detail::addGradientQuad(data, scaledRect, gradient, { scaledRect.x, scaledRect.y, scaledRect.width, scaledThickness });
-				detail::addGradientQuad(data, scaledRect, gradient, { scaledRect.x, scaledRect.bottom() - scaledThickness, scaledRect.width, scaledThickness });
-				detail::addGradientQuad(data, scaledRect, gradient, { scaledRect.x, scaledRect.y + scaledThickness, scaledThickness, innerHeight });
-				detail::addGradientQuad(data, scaledRect, gradient, { scaledRect.right() - scaledThickness, scaledRect.y + scaledThickness, scaledThickness, innerHeight });
+				detail::addGradientQuad(data, scaledRect, gradient, { scaledRect.x, scaledRect.y, scaledRect.width, scaledThickness }, impl->whiteUv);
+				detail::addGradientQuad(data, scaledRect, gradient, { scaledRect.x, scaledRect.bottom() - scaledThickness, scaledRect.width, scaledThickness }, impl->whiteUv);
+				detail::addGradientQuad(data, scaledRect, gradient, { scaledRect.x, scaledRect.y + scaledThickness, scaledThickness, innerHeight }, impl->whiteUv);
+				detail::addGradientQuad(data, scaledRect, gradient, { scaledRect.right() - scaledThickness, scaledRect.y + scaledThickness, scaledThickness, innerHeight }, impl->whiteUv);
 			}
 			else
 			{
-				detail::addRoundedRectStroke(data, scaledRect, scaledRounding, scaledThickness, gradient);
+				detail::addRoundedRectStroke(data, scaledRect, scaledRounding, scaledThickness, gradient, impl->whiteUv);
 			}
 		});
 	}
@@ -235,9 +247,10 @@ namespace orbis
 	{
 		const Vec2 scaledFrom = impl->toPixels(from);
 		const Vec2 scaledTo = impl->toPixels(to);
-		impl->submit([&](DrawData& data)
+		impl->submitShape([&](DrawData& data)
 		{
-			detail::addSegment(data, scaledFrom, scaledTo, fromColor.packed(), toColor.packed(), thickness * 0.5f * impl->scale);
+			detail::addSegment(data, scaledFrom, scaledTo, fromColor.packed(), toColor.packed(),
+				thickness * 0.5f * impl->scale, impl->whiteUv);
 		});
 	}
 
@@ -253,9 +266,10 @@ namespace orbis
 
 		const Vec2 scaledCenter = impl->toPixels(center);
 		const float scaledRadius = radius * impl->scale;
-		impl->submit([&](DrawData& data)
+		impl->submitShape([&](DrawData& data)
 		{
-			detail::addFillCircle(data, scaledCenter, scaledRadius, innerColor.packed(), outerColor.packed());
+			detail::addFillCircle(data, scaledCenter, scaledRadius, innerColor.packed(),
+				outerColor.packed(), impl->whiteUv);
 		});
 	}
 
@@ -279,9 +293,10 @@ namespace orbis
 		const Vec2 scaledCenter = impl->toPixels(center);
 		const float scaledRadius = radius * impl->scale;
 		const float scaledThickness = thickness * impl->scale;
-		impl->submit([&](DrawData& data)
+		impl->submitShape([&](DrawData& data)
 		{
-			detail::addStrokeCircle(data, scaledCenter, scaledRadius, scaledThickness, innerColor.packed(), outerColor.packed());
+			detail::addStrokeCircle(data, scaledCenter, scaledRadius, scaledThickness,
+				innerColor.packed(), outerColor.packed(), impl->whiteUv);
 		});
 	}
 
@@ -295,6 +310,19 @@ namespace orbis
 		{
 			detail::addImage(data, scaledRect, tint.packed());
 		}, texture.id);
+	}
+
+	void Context::setAtlas(Texture texture, Vec2 whiteUv)
+	{
+		if (texture.id == 0)
+		{
+			impl->atlasTextureId = 0;
+			impl->whiteUv = { 0.5f, 0.5f };
+			return;
+		}
+
+		impl->atlasTextureId = texture.id;
+		impl->whiteUv = whiteUv;
 	}
 
 	void Context::text(Vec2 position, std::string_view text, const Font& font, Texture texture, Color color)

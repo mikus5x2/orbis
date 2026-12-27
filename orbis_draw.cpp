@@ -11,7 +11,6 @@ namespace orbis::detail
 	{
 		constexpr float kPi = std::numbers::pi_v<float>;
 		constexpr float kAaSize = 1.0f;
-		constexpr Vec2 kWhiteUv{ 0.5f, 0.5f };
 		constexpr float kArcTolerance = 0.1f;
 		constexpr int kMinArcSegments = 16;
 		constexpr int kMaxArcSegments = 256;
@@ -35,20 +34,13 @@ namespace orbis::detail
 			data.vertices.push_back({ position, uv, color });
 		}
 
-		// always white pixel
-
-		void addVertex(DrawData& data, Vec2 position, std::uint32_t color)
-		{
-			addVertex(data, position, kWhiteUv, color);
-		}
-
 		void addTriangle(DrawData& data, std::uint32_t a, std::uint32_t b, std::uint32_t c)
 		{
 			data.indices.insert(data.indices.end(), { a, b, c });
 		}
 
 		void addQuad(DrawData& data, Rect rect, std::uint32_t topLeft, std::uint32_t topRight,
-			std::uint32_t bottomRight, std::uint32_t bottomLeft)
+			std::uint32_t bottomRight, std::uint32_t bottomLeft, Vec2 whiteUv)
 		{
 			const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
 			const float left = rect.x;
@@ -56,10 +48,10 @@ namespace orbis::detail
 			const float right = rect.right();
 			const float bottom = rect.bottom();
 
-			addVertex(data, { left, top }, topLeft);
-			addVertex(data, { right, top }, topRight);
-			addVertex(data, { right, bottom }, bottomRight);
-			addVertex(data, { left, bottom }, bottomLeft);
+			addVertex(data, { left, top }, whiteUv, topLeft);
+			addVertex(data, { right, top }, whiteUv, topRight);
+			addVertex(data, { right, bottom }, whiteUv, bottomRight);
+			addVertex(data, { left, bottom }, whiteUv, bottomLeft);
 
 			addTriangle(data, baseVertex + 0, baseVertex + 1, baseVertex + 2);
 			addTriangle(data, baseVertex + 0, baseVertex + 2, baseVertex + 3);
@@ -156,13 +148,13 @@ namespace orbis::detail
 		}
 
 		void addStrip(DrawData& data, const PathBuffer& a, const ColorBuffer& colorsA,
-			const PathBuffer& b, const ColorBuffer& colorsB, int count)
+			const PathBuffer& b, const ColorBuffer& colorsB, int count, Vec2 whiteUv)
 		{
 			const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
 			for (int i = 0; i < count; ++i)
 			{
-				addVertex(data, a[i], colorsA[i]);
-				addVertex(data, b[i], colorsB[i]);
+				addVertex(data, a[i], whiteUv, colorsA[i]);
+				addVertex(data, b[i], whiteUv, colorsB[i]);
 			}
 
 			for (int i = 0; i < count; ++i)
@@ -185,7 +177,7 @@ namespace orbis::detail
 		}
 
 		template <typename ColorAt>
-		void addRoundedRectFillImpl(DrawData& data, Rect rect, float rounding, ColorAt colorAt)
+		void addRoundedRectFillImpl(DrawData& data, Rect rect, float rounding, Vec2 whiteUv, ColorAt colorAt)
 		{
 			const float smallest = std::min(rect.width, rect.height);
 			const float half = std::min(smallest, kAaSize) * 0.5f;
@@ -217,11 +209,11 @@ namespace orbis::detail
 
 			const Vec2 center{ rect.x + rect.width * 0.5f, rect.y + rect.height * 0.5f };
 			const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
-			addVertex(data, center, colorAt(center));
+			addVertex(data, center, whiteUv, colorAt(center));
 
 			for (int i = 0; i < count; ++i)
 			{
-				addVertex(data, contour[i], contourColors[i]);
+				addVertex(data, contour[i], whiteUv, contourColors[i]);
 			}
 
 			for (int i = 0; i < count; ++i)
@@ -231,11 +223,12 @@ namespace orbis::detail
 					baseVertex + 1 + static_cast<std::uint32_t>(next));
 			}
 
-			addStrip(data, contour, contourColors, fringe, fringeColors, count);
+			addStrip(data, contour, contourColors, fringe, fringeColors, count, whiteUv);
 		}
 
 		template <typename ColorAt>
-		void addRoundedRectStrokeImpl(DrawData& data, Rect rect, float rounding, float thickness, ColorAt colorAt)
+		void addRoundedRectStrokeImpl(DrawData& data, Rect rect, float rounding, float thickness,
+			Vec2 whiteUv, ColorAt colorAt)
 		{
 			const float smallest = std::min(rect.width, rect.height);
 			const float half = std::min(smallest, kAaSize) * 0.5f;
@@ -300,31 +293,31 @@ namespace orbis::detail
 				innerFringeColors[i] = innerColor & 0x00FFFFFFu;
 			}
 
-			addStrip(data, outerFringe, outerFringeColors, outer, outerColors, count);
-			addStrip(data, outer, outerColors, inner, innerColors, count);
-			addStrip(data, inner, innerColors, innerFringe, innerFringeColors, count);
+			addStrip(data, outerFringe, outerFringeColors, outer, outerColors, count, whiteUv);
+			addStrip(data, outer, outerColors, inner, innerColors, count, whiteUv);
+			addStrip(data, inner, innerColors, innerFringe, innerFringeColors, count, whiteUv);
 		}
 	}
 
-	void addQuad(DrawData& data, Rect rect, std::uint32_t color)
+	void addQuad(DrawData& data, Rect rect, std::uint32_t color, Vec2 whiteUv)
 	{
-		addQuad(data, rect, color, color, color, color);
+		addQuad(data, rect, color, color, color, color, whiteUv);
 	}
 
-	void addQuad(DrawData& data, Rect rect, const Gradient& gradient)
+	void addQuad(DrawData& data, Rect rect, const Gradient& gradient, Vec2 whiteUv)
 	{
 		const PackedGradient packed = packGradient(gradient);
-		addQuad(data, rect, packed.topLeft, packed.topRight, packed.bottomRight, packed.bottomLeft);
+		addQuad(data, rect, packed.topLeft, packed.topRight, packed.bottomRight, packed.bottomLeft, whiteUv);
 	}
 
-	void addGradientQuad(DrawData& data, Rect bounds, const Gradient& gradient, Rect quad)
+	void addGradientQuad(DrawData& data, Rect bounds, const Gradient& gradient, Rect quad, Vec2 whiteUv)
 	{
 		const PackedGradient packed = packGradient(gradient);
 		const std::uint32_t topLeft = sampleGradient(packed, bounds, { quad.x, quad.y });
 		const std::uint32_t topRight = sampleGradient(packed, bounds, { quad.right(), quad.y });
 		const std::uint32_t bottomRight = sampleGradient(packed, bounds, { quad.right(), quad.bottom() });
 		const std::uint32_t bottomLeft = sampleGradient(packed, bounds, { quad.x, quad.bottom() });
-		addQuad(data, quad, topLeft, topRight, bottomRight, bottomLeft);
+		addQuad(data, quad, topLeft, topRight, bottomRight, bottomLeft, whiteUv);
 	}
 
 	void addTexturedQuad(DrawData& data, Rect rect, Rect uv, std::uint32_t color)
@@ -353,7 +346,8 @@ namespace orbis::detail
 		addTexturedQuad(data, rect, { 0.0f, 0.0f, 1.0f, 1.0f }, color);
 	}
 
-	void addSegment(DrawData& data, Vec2 from, Vec2 to, std::uint32_t fromColor, std::uint32_t toColor, float halfThickness)
+	void addSegment(DrawData& data, Vec2 from, Vec2 to, std::uint32_t fromColor, std::uint32_t toColor,
+		float halfThickness, Vec2 whiteUv)
 	{
 		const float dx = to.x - from.x;
 		const float dy = to.y - from.y;
@@ -381,8 +375,8 @@ namespace orbis::detail
 		for (int lane = 0; lane < 4; ++lane)
 		{
 			const float offset = offsets[lane];
-			addVertex(data, { from.x + nx * offset, from.y + ny * offset }, fromColors[lane]);
-			addVertex(data, { to.x + nx * offset, to.y + ny * offset }, toColors[lane]);
+			addVertex(data, { from.x + nx * offset, from.y + ny * offset }, whiteUv, fromColors[lane]);
+			addVertex(data, { to.x + nx * offset, to.y + ny * offset }, whiteUv, toColors[lane]);
 		}
 
 		for (int lane = 0; lane < 3; ++lane)
@@ -396,56 +390,59 @@ namespace orbis::detail
 		}
 	}
 
-	void addRoundedRectFill(DrawData& data, Rect rect, float rounding, std::uint32_t color)
+	void addRoundedRectFill(DrawData& data, Rect rect, float rounding, std::uint32_t color, Vec2 whiteUv)
 	{
-		addRoundedRectFillImpl(data, rect, rounding, [color](Vec2)
+		addRoundedRectFillImpl(data, rect, rounding, whiteUv, [color](Vec2)
 		{
 			return color;
 		});
 	}
 
-	void addRoundedRectFill(DrawData& data, Rect rect, float rounding, const Gradient& gradient)
+	void addRoundedRectFill(DrawData& data, Rect rect, float rounding, const Gradient& gradient, Vec2 whiteUv)
 	{
 		const PackedGradient packed = packGradient(gradient);
-		addRoundedRectFillImpl(data, rect, rounding, [&](Vec2 point)
+		addRoundedRectFillImpl(data, rect, rounding, whiteUv, [&](Vec2 point)
 		{
 			return sampleGradient(packed, rect, point);
 		});
 	}
 
-	void addRoundedRectStroke(DrawData& data, Rect rect, float rounding, float thickness, std::uint32_t color)
+	void addRoundedRectStroke(DrawData& data, Rect rect, float rounding, float thickness,
+		std::uint32_t color, Vec2 whiteUv)
 	{
 		const std::uint32_t effectiveColor = scaleThicknessAlpha(color, thickness);
-		addRoundedRectStrokeImpl(data, rect, rounding, thickness, [effectiveColor](Vec2)
+		addRoundedRectStrokeImpl(data, rect, rounding, thickness, whiteUv, [effectiveColor](Vec2)
 		{
 			return effectiveColor;
 		});
 	}
 
-	void addRoundedRectStroke(DrawData& data, Rect rect, float rounding, float thickness, const Gradient& gradient)
+	void addRoundedRectStroke(DrawData& data, Rect rect, float rounding, float thickness,
+		const Gradient& gradient, Vec2 whiteUv)
 	{
 		const PackedGradient packed = packGradient(gradient);
-		addRoundedRectStrokeImpl(data, rect, rounding, thickness, [&](Vec2 point)
+		addRoundedRectStrokeImpl(data, rect, rounding, thickness, whiteUv, [&](Vec2 point)
 		{
 			return scaleThicknessAlpha(sampleGradient(packed, rect, point), thickness);
 		});
 	}
 
-	void addFillCircle(DrawData& data, Vec2 center, float radius, std::uint32_t innerColor, std::uint32_t outerColor)
+	void addFillCircle(DrawData& data, Vec2 center, float radius, std::uint32_t innerColor,
+		std::uint32_t outerColor, Vec2 whiteUv)
 	{
 		const int segments = arcSegments(radius);
 		const float solidRadius = std::max(radius - kAaSize * 0.5f, 0.0f);
 		const float outerRadius = radius + kAaSize * 0.5f;
 		const std::uint32_t transparent = outerColor & 0x00FFFFFFu;
 		const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
-		addVertex(data, center, innerColor);
+		addVertex(data, center, whiteUv, innerColor);
 
 		for (int i = 0; i < segments; ++i)
 		{
 			const float angle = kPi * 2.0f * static_cast<float>(i) / static_cast<float>(segments);
 			const float c = std::cos(angle);
 			const float s = std::sin(angle);
-			addVertex(data, { center.x + c * solidRadius, center.y + s * solidRadius }, outerColor);
+			addVertex(data, { center.x + c * solidRadius, center.y + s * solidRadius }, whiteUv, outerColor);
 		}
 
 		for (int i = 0; i < segments; ++i)
@@ -453,7 +450,7 @@ namespace orbis::detail
 			const float angle = kPi * 2.0f * static_cast<float>(i) / static_cast<float>(segments);
 			const float c = std::cos(angle);
 			const float s = std::sin(angle);
-			addVertex(data, { center.x + c * outerRadius, center.y + s * outerRadius }, transparent);
+			addVertex(data, { center.x + c * outerRadius, center.y + s * outerRadius }, whiteUv, transparent);
 		}
 
 		const auto contourBase = baseVertex + 1;
@@ -472,7 +469,7 @@ namespace orbis::detail
 	}
 
 	void addStrokeCircle(DrawData& data, Vec2 center, float radius, float thickness,
-		std::uint32_t innerColor, std::uint32_t outerColor)
+		std::uint32_t innerColor, std::uint32_t outerColor, Vec2 whiteUv)
 	{
 		const int segments = arcSegments(radius);
 		const std::uint32_t inner = scaleThicknessAlpha(innerColor, thickness);
@@ -492,10 +489,10 @@ namespace orbis::detail
 			const float angle = kPi * 2.0f * static_cast<float>(i) / static_cast<float>(segments);
 			const float c = std::cos(angle);
 			const float s = std::sin(angle);
-			addVertex(data, { center.x + c * outerFeather, center.y + s * outerFeather }, outerTransparent);
-			addVertex(data, { center.x + c * outerRadius, center.y + s * outerRadius }, outer);
-			addVertex(data, { center.x + c * innerRadius, center.y + s * innerRadius }, inner);
-			addVertex(data, { center.x + c * innerFeather, center.y + s * innerFeather }, innerTransparent);
+			addVertex(data, { center.x + c * outerFeather, center.y + s * outerFeather }, whiteUv, outerTransparent);
+			addVertex(data, { center.x + c * outerRadius, center.y + s * outerRadius }, whiteUv, outer);
+			addVertex(data, { center.x + c * innerRadius, center.y + s * innerRadius }, whiteUv, inner);
+			addVertex(data, { center.x + c * innerFeather, center.y + s * innerFeather }, whiteUv, innerTransparent);
 		}
 
 		for (int i = 0; i < segments; ++i)
@@ -517,6 +514,9 @@ namespace orbis::detail
 
 	void addCommand(DrawData& data, Rect clip, std::uint32_t indexCount, std::uintptr_t textureId)
 	{
+		if (indexCount == 0)
+			return;
+
 		const auto offset = static_cast<std::uint32_t>(data.indices.size()) - indexCount;
 
 		if (!data.commands.empty())
@@ -524,7 +524,8 @@ namespace orbis::detail
 			auto& last = data.commands.back();
 			if (last.textureId == textureId &&
 				last.clipRect.x == clip.x && last.clipRect.y == clip.y &&
-				last.clipRect.width == clip.width && last.clipRect.height == clip.height)
+				last.clipRect.width == clip.width && last.clipRect.height == clip.height &&
+				last.indexOffset + last.indexCount == offset)
 			{
 				last.indexCount += indexCount;
 				return;

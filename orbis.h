@@ -146,6 +146,7 @@ namespace orbis
 	{
 		Image image;
 		std::vector<Font> fonts;
+		Vec2 whiteUv;
 	};
 
 	struct FontSource
@@ -242,6 +243,7 @@ namespace orbis
 		void text(Vec2 position, std::string_view text, const Font& font, Texture texture,
 			Color color = { 1.0f, 1.0f, 1.0f, 1.0f });
 		Vec2 measureText(std::string_view text, const Font& font) const noexcept;
+		void setAtlas(Texture texture, Vec2 whiteUv);
 		void pushClipRect(Rect rect);
 		void popClipRect();
 		void setDisplaySize(Vec2 size) noexcept;

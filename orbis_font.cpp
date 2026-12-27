@@ -39,6 +39,7 @@ namespace orbis
 		constexpr int kAsciiCount = 95;
 		constexpr int kOversample = 2;
 		constexpr int kPadding = 1;
+		constexpr int kReservedRows = 2;
 		constexpr int kMinAtlasSize = 256;
 		constexpr int kMaxAtlasSize = 4096;
 
@@ -110,7 +111,8 @@ namespace orbis
 		{
 			bitmap.assign(static_cast<std::size_t>(candidate) * candidate, 0);
 			stbtt_pack_context context{};
-			if (!stbtt_PackBegin(&context, bitmap.data(), candidate, candidate, 0, kPadding, nullptr))
+			if (!stbtt_PackBegin(&context, bitmap.data(), candidate, candidate - kReservedRows,
+				candidate, kPadding, nullptr))
 				continue;
 
 			stbtt_PackSetOversampling(&context, kOversample, kOversample);
@@ -140,6 +142,10 @@ namespace orbis
 		if (atlasSize == 0)
 			return {};
 
+		const std::size_t whiteStart = static_cast<std::size_t>(atlasSize - kReservedRows) * atlasSize;
+		for (std::size_t i = whiteStart; i < bitmap.size(); ++i)
+			bitmap[i] = 255;
+
 		FontAtlas atlas;
 		atlas.image.width = static_cast<std::uint32_t>(atlasSize);
 		atlas.image.height = static_cast<std::uint32_t>(atlasSize);
@@ -154,6 +160,7 @@ namespace orbis
 
 		const float invSize = 1.0f / static_cast<float>(atlasSize);
 		const float invScale = 1.0f / scale;
+		atlas.whiteUv = { invSize, static_cast<float>(atlasSize - 1) * invSize };
 		atlas.fonts.reserve(builds.size());
 		for (FontBuild& build : builds)
 		{

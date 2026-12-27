@@ -259,6 +259,10 @@ int main()
 
 	orbis::FontAtlas fontAtlas = orbis::loadFontAtlas(fontSources, ui.scale());
 	orbis::Texture fontAtlasTexture = renderer.createTexture(fontAtlas.image);
+	if (fontAtlasTexture.id == 0 || fontAtlas.fonts.size() < 2)
+		return 1;
+
+	ui.setAtlas(fontAtlasTexture, fontAtlas.whiteUv);
 
 	std::string iconText;
 	for (std::uint32_t codepoint : iconCodepoints)
@@ -330,9 +334,6 @@ int main()
 		ui.popClipRect();
 		ui.popClipRect();
 		*/
-
-		if (fontAtlasTexture.id != 0)
-			ui.image({ 680.0f, 420.0f, 256.0f, 256.0f }, fontAtlasTexture);
 
 		orbis::Font& bodyFont = fontAtlas.fonts[0];
 		orbis::Font& iconFont = fontAtlas.fonts[1];

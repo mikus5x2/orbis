@@ -90,13 +90,17 @@ namespace orbis
 		deviceContext->PSSetShader(pixelShader.Get(), nullptr, 0);
 		deviceContext->PSSetSamplers(0, 1, samplerState.GetAddressOf());
 
+		const LONG width = static_cast<LONG>(data.displaySize.x);
+		const LONG height = static_cast<LONG>(data.displaySize.y);
+		D3D11_RECT lastScissor{};
+		ID3D11ShaderResourceView* lastView = nullptr;
+		bool hasScissor = false;
+
 		for (const DrawCommand& command : data.commands)
 		{
 			if (command.indexCount == 0)
 				continue;
 
-			const LONG width = static_cast<LONG>(data.displaySize.x);
-			const LONG height = static_cast<LONG>(data.displaySize.y);
 			const D3D11_RECT scissor{
 				std::clamp(static_cast<LONG>(std::floor(command.clipRect.x)), 0L, width),
 				std::clamp(static_cast<LONG>(std::floor(command.clipRect.y)), 0L, height),
@@ -115,8 +119,20 @@ namespace orbis
 					view = texture.Get();
 			}
 
-			deviceContext->RSSetScissorRects(1, &scissor);
-			deviceContext->PSSetShaderResources(0, 1, &view);
+			if (!hasScissor || lastScissor.left != scissor.left || lastScissor.top != scissor.top ||
+				lastScissor.right != scissor.right || lastScissor.bottom != scissor.bottom)
+			{
+				deviceContext->RSSetScissorRects(1, &scissor);
+				lastScissor = scissor;
+				hasScissor = true;
+			}
+
+			if (lastView != view)
+			{
+				deviceContext->PSSetShaderResources(0, 1, &view);
+				lastView = view;
+			}
+
 			deviceContext->DrawIndexed(command.indexCount, command.indexOffset, 0);
 		}
 	}
