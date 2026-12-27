@@ -27,6 +27,7 @@ namespace orbis
 		bool valid() const noexcept;
 		void draw(const DrawData& data);
 		Texture createTexture(const Image& image);
+		void destroyTexture(Texture texture);
 
 	private:
 		bool createDeviceObjects();

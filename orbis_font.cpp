@@ -1,5 +1,6 @@
 #include "orbis.h"
 
+#include <algorithm>
 #include <fstream>
 
 #define STB_TRUETYPE_IMPLEMENTATION
@@ -186,6 +187,8 @@ namespace orbis
 				glyph.advance = packedChar.xadvance * invScale;
 				font.glyphs.push_back(glyph);
 			}
+			std::sort(font.glyphs.begin(), font.glyphs.end(),
+				[](const Glyph& a, const Glyph& b) noexcept { return a.codepoint < b.codepoint; });
 		}
 
 		return atlas;

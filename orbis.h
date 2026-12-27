@@ -221,16 +221,16 @@ namespace orbis
 	{
 		struct Colors
 		{
-			Color background;
-			Color window;
-			Color child;
-			Color text;
-			Color textDisabled;
-			Color border;
-			Color button;
-			Color buttonHovered;
-			Color buttonActive;
-			Color accent;
+			Color background = Color::hex(0x1E1E1E);
+			Color window = Color::hex(0x252526);
+			Color child = Color::hex(0x2D2D30);
+			Color text = Color::hex(0xFFFFFF);
+			Color textDisabled = Color::hex(0x808080);
+			Color border = Color::hex(0x3F3F46);
+			Color button = Color::hex(0x333337);
+			Color buttonHovered = Color::hex(0x45454B);
+			Color buttonActive = Color::hex(0x007ACC);
+			Color accent = Color::hex(0x007ACC);
 		};
 
 		struct Rounding

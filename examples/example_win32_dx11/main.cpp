@@ -4,6 +4,7 @@
 #include <cstring>
 #include <d3d11.h>
 #include <string>
+#include <utility>
 #include <wrl/client.h>
 #include "../../orbis.h"
 #include "lucide.h"
@@ -24,10 +25,13 @@ namespace
 		ComPtr<ID3D11RenderTargetView> renderTargetView;
 	};
 
+	constexpr int kOverlayHotkeyId = 1;
+
 	struct AppState
 	{
 		D3D11Context d3d;
 		orbis::Win32Backend* platform = nullptr;
+		bool overlay = false;
 	};
 
 	bool FileExists(const std::string& path)
@@ -124,6 +128,13 @@ namespace
 			if (state && wParam != SIZE_MINIMIZED && !ResizeSwapChain(state->d3d, LOWORD(lParam), HIWORD(lParam)))
 				PostQuitMessage(1);
 			return 0;
+		case WM_HOTKEY:
+			if (state && static_cast<int>(wParam) == kOverlayHotkeyId && state->platform)
+			{
+				state->overlay = !state->overlay;
+				state->platform->setOverlayMode(state->overlay);
+			}
+			return 0;
 		case WM_DESTROY:
 			PostQuitMessage(0);
 			return 0;
@@ -136,6 +147,7 @@ namespace
 	{
 		WNDCLASSEXW windowClass{};
 		windowClass.cbSize = sizeof(windowClass);
+		windowClass.style = CS_DBLCLKS;
 		windowClass.lpfnWndProc = WindowProc;
 		windowClass.hInstance = instance;
 		windowClass.lpszClassName = L"Orbis Example";
@@ -218,6 +230,8 @@ int main()
 
 	orbis::Win32Backend platform(ui, window);
 	state.platform = &platform;
+	if (!RegisterHotKey(window, kOverlayHotkeyId, 0, VK_F1))
+		return 1;
 
 	if (!CreateD3D11Context(window, state.d3d) || !CreateRenderTargetView(state.d3d))
 		return 1;
@@ -258,7 +272,8 @@ int main()
 
 	platform.newFrame();
 
-	orbis::FontAtlas fontAtlas = orbis::loadFontAtlas(fontSources, ui.scale());
+	float atlasScale = ui.scale();
+	orbis::FontAtlas fontAtlas = orbis::loadFontAtlas(fontSources, atlasScale);
 	orbis::Texture fontAtlasTexture = renderer.createTexture(fontAtlas.image);
 	if (fontAtlasTexture.id == 0 || fontAtlas.fonts.size() < 2)
 		return 1;
@@ -288,7 +303,6 @@ int main()
 		.bottomLeft = orbis::Color::hex(0x7B8FCB, 1.0f)
 	};
 
-	bool overlay = false;
 	bool holdSpaceHandled = false;
 
 	orbis::Theme theme{
@@ -328,10 +342,21 @@ int main()
 		platform.newFrame();
 		ui.newFrame();
 
-		if (ui.keyPressed(orbis::Key::f1))
+		if (ui.scale() != atlasScale)
 		{
-			overlay = !overlay;
-			platform.setOverlayMode(overlay);
+			orbis::FontAtlas newAtlas = orbis::loadFontAtlas(fontSources, ui.scale());
+			orbis::Texture newTexture = renderer.createTexture(newAtlas.image);
+			if (newTexture.id == 0 || newAtlas.fonts.size() < 2)
+			{
+				exitCode = 1;
+				break;
+			}
+
+			renderer.destroyTexture(fontAtlasTexture);
+			fontAtlas = std::move(newAtlas);
+			fontAtlasTexture = newTexture;
+			atlasScale = ui.scale();
+			ui.setAtlas(fontAtlasTexture, fontAtlas.whiteUv);
 		}
 
 		const orbis::Vec2 mouse = ui.mousePosition();
@@ -345,11 +370,12 @@ int main()
 			if (!holdSpaceHandled && ui.keyDownDuration(orbis::Key::space) >= 0.5f)
 			{
 				holdSpaceHandled = true;
+				const orbis::KeyMods mods = ui.keyMods();
 				std::printf("SPACE held >= 0.5s, mods: ctrl=%d shift=%d alt=%d super=%d\n",
-					ui.keyMods() == orbis::KeyMods::ctrl,
-					ui.keyMods() == orbis::KeyMods::shift,
-					ui.keyMods() == orbis::KeyMods::alt,
-					ui.keyMods() == orbis::KeyMods::super);
+					(mods & orbis::KeyMods::ctrl) != orbis::KeyMods::none,
+					(mods & orbis::KeyMods::shift) != orbis::KeyMods::none,
+					(mods & orbis::KeyMods::alt) != orbis::KeyMods::none,
+					(mods & orbis::KeyMods::super) != orbis::KeyMods::none);
 			}
 		}
 		else
@@ -394,7 +420,7 @@ int main()
 		ui.text({ 100.0f, 660.0f }, wheelText, bodyFont, fontAtlasTexture, white);
 
 		char infoText[128]{};
-		std::snprintf(infoText, sizeof(infoText), "overlay:%d captureM:%d captureK:%d mods:%d", overlay ? 1 : 0, ui.wantCaptureMouse() ? 1 : 0, ui.wantCaptureKeyboard() ? 1 : 0, static_cast<int>(ui.keyMods()));
+		std::snprintf(infoText, sizeof(infoText), "overlay:%d captureM:%d captureK:%d mods:%d", state.overlay ? 1 : 0, ui.wantCaptureMouse() ? 1 : 0, ui.wantCaptureKeyboard() ? 1 : 0, static_cast<int>(ui.keyMods()));
 		ui.text({ 100.0f, 700.0f }, infoText, bodyFont, fontAtlasTexture, orbis::Color::hex(0xFFCC00));
 
 		ui.pushId("test scope");
@@ -423,5 +449,6 @@ int main()
 		}
 	}
 
+	UnregisterHotKey(window, kOverlayHotkeyId);
 	return exitCode;
 }

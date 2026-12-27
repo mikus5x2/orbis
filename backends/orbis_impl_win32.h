@@ -38,6 +38,7 @@ namespace orbis
 		void updateMouseButton(MouseButton button, bool down, LPARAM lParam);
 		void clearMouseButtons();
 		void updateKey(WPARAM virtualKey, LPARAM lParam, bool down);
+		void setKeyState(Key key, bool down);
 		void clearKeys();
 		void handleTextInput(WPARAM wParam);
 		void applyCursor(Cursor cursor) const;
@@ -48,5 +49,6 @@ namespace orbis
 		float pendingWheel = 0.0f;
 		std::array<std::uint8_t, 256> keysDown{};
 		std::uint16_t pendingHighSurrogate = 0;
+		bool trackingMouse = false;
 	};
 }

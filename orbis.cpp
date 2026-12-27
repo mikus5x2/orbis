@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <string>
 
 namespace orbis
@@ -86,12 +87,19 @@ namespace orbis
 
 		const Glyph* findGlyph(const Font& font, std::uint32_t codepoint) noexcept
 		{
-			for (const Glyph& glyph : font.glyphs)
-			{
-				if (glyph.codepoint == codepoint)
-					return &glyph;
-			}
-			return nullptr;
+			const auto it = std::lower_bound(
+				font.glyphs.begin(), font.glyphs.end(), codepoint,
+				[](const Glyph& glyph, std::uint32_t value) noexcept { return glyph.codepoint < value; });
+			if (it == font.glyphs.end() || it->codepoint != codepoint)
+				return nullptr;
+			return &*it;
+		}
+
+		const Glyph* findFallbackGlyph(const Font& font) noexcept
+		{
+			if (const Glyph* replacement = findGlyph(font, 0xFFFDu))
+				return replacement;
+			return findGlyph(font, '?');
 		}
 
 		std::uint8_t mouseButtonMask(MouseButton button) noexcept
@@ -162,6 +170,7 @@ namespace orbis
 		Id hoveredId = 0;
 		Id activeId = 0;
 		Id focusedId = 0;
+		bool activeIdSeen = false;
 		std::vector<Id> idStack;
 		std::vector<Rect> clipStack;
 
@@ -231,6 +240,9 @@ namespace orbis
 				impl->keyDownDurations[i] = 0.0f;
 		}
 
+		if (impl->activeId != 0 && !impl->activeIdSeen)
+			impl->activeId = 0;
+		impl->activeIdSeen = false;
 		impl->wantCaptureMouse = false;
 		impl->wantCaptureKeyboard = false;
 		impl->hoveredId = 0;
@@ -447,21 +459,24 @@ namespace orbis
 		const Vec2 origin = impl->toPixels(position);
 		const float scale = impl->scale;
 		const std::uint32_t packedColor = color.packed();
+		const Glyph* fallbackGlyph = findFallbackGlyph(font);
 		impl->submit([&](DrawData& data)
 		{
-			float x = origin.x;
-			float baseline = origin.y + font.ascent * scale;
+			float x = std::round(origin.x);
+			float baseline = std::round(origin.y + font.ascent * scale);
 			for (std::size_t i = 0; i < text.size();)
 			{
 				const std::uint32_t codepoint = decodeUtf8(text, i);
 				if (codepoint == '\n')
 				{
-					x = origin.x;
-					baseline += font.lineHeight * scale;
+					x = std::round(origin.x);
+					baseline = std::round(baseline + font.lineHeight * scale);
 					continue;
 				}
 
 				const Glyph* glyph = findGlyph(font, codepoint);
+				if (!glyph)
+					glyph = fallbackGlyph;
 				if (!glyph)
 					continue;
 
@@ -524,6 +539,7 @@ namespace orbis
 		float width = 0.0f;
 		float lineWidth = 0.0f;
 		float height = font.lineHeight;
+		const Glyph* fallbackGlyph = findFallbackGlyph(font);
 		for (std::size_t i = 0; i < text.size();)
 		{
 			const std::uint32_t codepoint = decodeUtf8(text, i);
@@ -536,6 +552,8 @@ namespace orbis
 			}
 
 			const Glyph* glyph = findGlyph(font, codepoint);
+			if (!glyph)
+				glyph = fallbackGlyph;
 			if (glyph)
 				lineWidth += glyph->advance;
 		}
@@ -650,7 +668,7 @@ namespace orbis
 
 	bool Context::wantCaptureMouse() const noexcept
 	{
-		return impl->wantCaptureMouse;
+		return impl->wantCaptureMouse || impl->activeId != 0;
 	}
 
 	bool Context::wantCaptureKeyboard() const noexcept
@@ -665,6 +683,8 @@ namespace orbis
 
 	Id Context::activeId() const noexcept
 	{
+		if (impl->activeId != 0)
+			impl->activeIdSeen = true;
 		return impl->activeId;
 	}
 
@@ -796,6 +816,7 @@ namespace orbis
 	void Context::setActiveId(Id value) noexcept
 	{
 		impl->activeId = value;
+		impl->activeIdSeen = value != 0;
 	}
 
 	void Context::setFocusedId(Id value) noexcept
@@ -806,6 +827,7 @@ namespace orbis
 	void Context::captureMouse(Id id) noexcept
 	{
 		impl->activeId = id;
+		impl->activeIdSeen = id != 0;
 	}
 
 	void Context::captureKeyboard(Id id) noexcept
@@ -816,7 +838,10 @@ namespace orbis
 	void Context::releaseMouseCapture(Id id) noexcept
 	{
 		if (impl->activeId == id)
+		{
 			impl->activeId = 0;
+			impl->activeIdSeen = false;
+		}
 	}
 
 	void Context::releaseKeyboardCapture(Id id) noexcept

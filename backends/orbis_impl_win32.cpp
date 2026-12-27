@@ -37,6 +37,8 @@ namespace orbis
 			return result;
 		}
 
+		constexpr float kOffscreenMousePosition = -100000.0f;
+
 		std::uint8_t mouseButtonMask(MouseButton button) noexcept
 		{
 			switch (button)
@@ -277,18 +279,21 @@ namespace orbis
 		const LONG_PTR current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
 		const LONG_PTR flags = static_cast<LONG_PTR>(WS_EX_LAYERED | WS_EX_TRANSPARENT);
 		const LONG_PTR updated = enabled ? (current | flags) : (current & ~flags);
-		if (updated == current)
-			return;
-
-		SetWindowLongPtrW(hwnd, GWL_EXSTYLE, updated);
-		SetWindowPos(
-			hwnd,
-			nullptr,
-			0,
-			0,
-			0,
-			0,
-			SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+		if (updated != current)
+			SetWindowLongPtrW(hwnd, GWL_EXSTYLE, updated);
+		if (enabled)
+			SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+		if (updated != current)
+		{
+			SetWindowPos(
+				hwnd,
+				nullptr,
+				0,
+				0,
+				0,
+				0,
+				SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+		}
 	}
 
 	void Win32Backend::newFrame()
@@ -306,9 +311,20 @@ namespace orbis
 		if (dpi != 0)
 			context->setScale(static_cast<float>(dpi) / 96.0f);
 
+		setKeyState(Key::leftShift, (GetKeyState(VK_LSHIFT) & 0x8000) != 0);
+		setKeyState(Key::rightShift, (GetKeyState(VK_RSHIFT) & 0x8000) != 0);
+
+		POINT cursor{};
+		RECT client{};
+		if (GetCursorPos(&cursor) && ScreenToClient(hwnd, &cursor) && GetClientRect(hwnd, &client)
+			&& cursor.x >= client.left && cursor.x < client.right
+			&& cursor.y >= client.top && cursor.y < client.bottom)
+		{
+			applyCursor(context->cursor());
+		}
+
 		context->setMouseWheel(pendingWheel);
 		pendingWheel = 0.0f;
-		applyCursor(context->cursor());
 	}
 
 	void Win32Backend::applyCursor(Cursor cursor) const
@@ -375,15 +391,8 @@ namespace orbis
 		mouseButtons = 0;
 	}
 
-	void Win32Backend::updateKey(WPARAM virtualKey, LPARAM lParam, bool down)
+	void Win32Backend::setKeyState(Key key, bool down)
 	{
-		if (!context)
-			return;
-
-		Key key{};
-		if (!keyFromVirtualKey(normalizeVirtualKey(virtualKey, lParam), key))
-			return;
-
 		const auto index = static_cast<std::size_t>(key);
 		if (index >= keysDown.size())
 			return;
@@ -393,14 +402,28 @@ namespace orbis
 			if (keysDown[index] == 0)
 			{
 				keysDown[index] = 1;
-				context->setKeyDown(key, true);
+				if (context)
+					context->setKeyDown(key, true);
 			}
 		}
 		else if (keysDown[index] != 0)
 		{
 			keysDown[index] = 0;
-			context->setKeyDown(key, false);
+			if (context)
+				context->setKeyDown(key, false);
 		}
+	}
+
+	void Win32Backend::updateKey(WPARAM virtualKey, LPARAM lParam, bool down)
+	{
+		if (!context)
+			return;
+
+		Key key{};
+		if (!keyFromVirtualKey(normalizeVirtualKey(virtualKey, lParam), key))
+			return;
+
+		setKeyState(key, down);
 	}
 
 	void Win32Backend::clearKeys()
@@ -453,8 +476,21 @@ namespace orbis
 		switch (message)
 		{
 		case WM_MOUSEMOVE:
+			if (!trackingMouse && hwnd)
+			{
+				TRACKMOUSEEVENT track{};
+				track.cbSize = sizeof(track);
+				track.dwFlags = TME_LEAVE;
+				track.hwndTrack = hwnd;
+				trackingMouse = TrackMouseEvent(&track) != FALSE;
+			}
 			updateMousePosition(lParam);
-			return true;
+			return false;
+		case WM_MOUSELEAVE:
+			trackingMouse = false;
+			if (mouseButtons == 0 && context)
+				context->setMousePosition({ kOffscreenMousePosition, kOffscreenMousePosition });
+			return false;
 		case WM_MOUSEWHEEL:
 		{
 			if (hwnd)
@@ -469,40 +505,43 @@ namespace orbis
 
 			const auto delta = static_cast<std::int16_t>(HIWORD(wParam));
 			pendingWheel += static_cast<float>(delta) / static_cast<float>(WHEEL_DELTA);
-			return true;
+			return false;
 		}
 		case WM_LBUTTONDOWN:
+		case WM_LBUTTONDBLCLK:
 			updateMouseButton(MouseButton::left, true, lParam);
-			return true;
+			return false;
 		case WM_LBUTTONUP:
 			updateMouseButton(MouseButton::left, false, lParam);
-			return true;
+			return false;
 		case WM_RBUTTONDOWN:
+		case WM_RBUTTONDBLCLK:
 			updateMouseButton(MouseButton::right, true, lParam);
-			return true;
+			return false;
 		case WM_RBUTTONUP:
 			updateMouseButton(MouseButton::right, false, lParam);
-			return true;
+			return false;
 		case WM_MBUTTONDOWN:
+		case WM_MBUTTONDBLCLK:
 			updateMouseButton(MouseButton::middle, true, lParam);
-			return true;
+			return false;
 		case WM_MBUTTONUP:
 			updateMouseButton(MouseButton::middle, false, lParam);
-			return true;
+			return false;
 		case WM_CAPTURECHANGED:
 		{
 			const bool hadButtons = mouseButtons != 0;
 			clearMouseButtons();
 			if (hadButtons && context)
 				context->setActiveId(0);
-			return true;
+			return false;
 		}
 		case WM_KEYDOWN:
 			updateKey(wParam, lParam, true);
-			return true;
+			return false;
 		case WM_KEYUP:
 			updateKey(wParam, lParam, false);
-			return true;
+			return false;
 		case WM_SYSKEYDOWN:
 			updateKey(wParam, lParam, true);
 			return false;
@@ -511,17 +550,18 @@ namespace orbis
 			return false;
 		case WM_CHAR:
 			handleTextInput(wParam);
-			return true;
+			return false;
 		case WM_KILLFOCUS:
 			clearKeys();
 			clearMouseButtons();
 			pendingHighSurrogate = 0;
+			trackingMouse = false;
 			if (context)
 			{
 				context->setActiveId(0);
 				context->setFocusedId(0);
 			}
-			return true;
+			return false;
 		case WM_SETCURSOR:
 			if (LOWORD(lParam) == HTCLIENT)
 			{

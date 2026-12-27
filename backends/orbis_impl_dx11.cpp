@@ -69,6 +69,65 @@ namespace orbis
 		if (!updateVertexBuffer(data.vertices) || !updateIndexBuffer(data.indices) || !updateProjection(data.displaySize))
 			return;
 
+		UINT viewportCount = 0;
+		deviceContext->RSGetViewports(&viewportCount, nullptr);
+		std::vector<D3D11_VIEWPORT> oldViewports(viewportCount);
+		if (viewportCount != 0)
+			deviceContext->RSGetViewports(&viewportCount, oldViewports.data());
+
+		UINT scissorCount = 0;
+		deviceContext->RSGetScissorRects(&scissorCount, nullptr);
+		std::vector<D3D11_RECT> oldScissors(scissorCount);
+		if (scissorCount != 0)
+			deviceContext->RSGetScissorRects(&scissorCount, oldScissors.data());
+
+		Microsoft::WRL::ComPtr<ID3D11RasterizerState> oldRasterizerState;
+		deviceContext->RSGetState(oldRasterizerState.GetAddressOf());
+
+		FLOAT oldBlendFactor[4]{};
+		UINT oldSampleMask = 0;
+		Microsoft::WRL::ComPtr<ID3D11BlendState> oldBlendState;
+		deviceContext->OMGetBlendState(oldBlendState.GetAddressOf(), oldBlendFactor, &oldSampleMask);
+
+		UINT oldStencilRef = 0;
+		Microsoft::WRL::ComPtr<ID3D11DepthStencilState> oldDepthStencilState;
+		deviceContext->OMGetDepthStencilState(oldDepthStencilState.GetAddressOf(), &oldStencilRef);
+
+		Microsoft::WRL::ComPtr<ID3D11InputLayout> oldInputLayout;
+		deviceContext->IAGetInputLayout(oldInputLayout.GetAddressOf());
+
+		Microsoft::WRL::ComPtr<ID3D11Buffer> oldVertexBuffer;
+		UINT oldVertexStride = 0;
+		UINT oldVertexOffset = 0;
+		deviceContext->IAGetVertexBuffers(0, 1, oldVertexBuffer.GetAddressOf(), &oldVertexStride, &oldVertexOffset);
+
+		Microsoft::WRL::ComPtr<ID3D11Buffer> oldIndexBuffer;
+		DXGI_FORMAT oldIndexFormat = DXGI_FORMAT_UNKNOWN;
+		UINT oldIndexOffset = 0;
+		deviceContext->IAGetIndexBuffer(oldIndexBuffer.GetAddressOf(), &oldIndexFormat, &oldIndexOffset);
+
+		D3D11_PRIMITIVE_TOPOLOGY oldTopology = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+		deviceContext->IAGetPrimitiveTopology(&oldTopology);
+
+		Microsoft::WRL::ComPtr<ID3D11VertexShader> oldVertexShader;
+		deviceContext->VSGetShader(oldVertexShader.GetAddressOf(), nullptr, nullptr);
+		Microsoft::WRL::ComPtr<ID3D11Buffer> oldVSConstantBuffer;
+		deviceContext->VSGetConstantBuffers(0, 1, oldVSConstantBuffer.GetAddressOf());
+
+		Microsoft::WRL::ComPtr<ID3D11GeometryShader> oldGeometryShader;
+		deviceContext->GSGetShader(oldGeometryShader.GetAddressOf(), nullptr, nullptr);
+		Microsoft::WRL::ComPtr<ID3D11HullShader> oldHullShader;
+		deviceContext->HSGetShader(oldHullShader.GetAddressOf(), nullptr, nullptr);
+		Microsoft::WRL::ComPtr<ID3D11DomainShader> oldDomainShader;
+		deviceContext->DSGetShader(oldDomainShader.GetAddressOf(), nullptr, nullptr);
+
+		Microsoft::WRL::ComPtr<ID3D11PixelShader> oldPixelShader;
+		deviceContext->PSGetShader(oldPixelShader.GetAddressOf(), nullptr, nullptr);
+		Microsoft::WRL::ComPtr<ID3D11SamplerState> oldPSSampler;
+		deviceContext->PSGetSamplers(0, 1, oldPSSampler.GetAddressOf());
+		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> oldPSResource;
+		deviceContext->PSGetShaderResources(0, 1, oldPSResource.GetAddressOf());
+
 		const D3D11_VIEWPORT viewport{ 0.0f, 0.0f, data.displaySize.x, data.displaySize.y, 0.0f, 1.0f };
 		deviceContext->RSSetViewports(1, &viewport);
 		deviceContext->RSSetState(rasterizerState.Get());
@@ -135,6 +194,28 @@ namespace orbis
 
 			deviceContext->DrawIndexed(command.indexCount, command.indexOffset, 0);
 		}
+
+		deviceContext->RSSetViewports(viewportCount, viewportCount != 0 ? oldViewports.data() : nullptr);
+		deviceContext->RSSetScissorRects(scissorCount, scissorCount != 0 ? oldScissors.data() : nullptr);
+		deviceContext->RSSetState(oldRasterizerState.Get());
+		deviceContext->OMSetBlendState(oldBlendState.Get(), oldBlendFactor, oldSampleMask);
+		deviceContext->OMSetDepthStencilState(oldDepthStencilState.Get(), oldStencilRef);
+		deviceContext->IASetInputLayout(oldInputLayout.Get());
+		ID3D11Buffer* oldVertexBufferPtr = oldVertexBuffer.Get();
+		deviceContext->IASetVertexBuffers(0, 1, &oldVertexBufferPtr, &oldVertexStride, &oldVertexOffset);
+		deviceContext->IASetIndexBuffer(oldIndexBuffer.Get(), oldIndexFormat, oldIndexOffset);
+		deviceContext->IASetPrimitiveTopology(oldTopology);
+		deviceContext->VSSetShader(oldVertexShader.Get(), nullptr, 0);
+		ID3D11Buffer* oldVSConstantBufferPtr = oldVSConstantBuffer.Get();
+		deviceContext->VSSetConstantBuffers(0, 1, &oldVSConstantBufferPtr);
+		deviceContext->GSSetShader(oldGeometryShader.Get(), nullptr, 0);
+		deviceContext->HSSetShader(oldHullShader.Get(), nullptr, 0);
+		deviceContext->DSSetShader(oldDomainShader.Get(), nullptr, 0);
+		deviceContext->PSSetShader(oldPixelShader.Get(), nullptr, 0);
+		ID3D11SamplerState* oldPSSamplerPtr = oldPSSampler.Get();
+		deviceContext->PSSetSamplers(0, 1, &oldPSSamplerPtr);
+		ID3D11ShaderResourceView* oldPSResourcePtr = oldPSResource.Get();
+		deviceContext->PSSetShaderResources(0, 1, &oldPSResourcePtr);
 	}
 
 	Texture D3D11Backend::createTexture(const Image& image)
@@ -152,6 +233,14 @@ namespace orbis
 
 		textures.push_back(std::move(view));
 		return { static_cast<std::uintptr_t>(textures.size()), image.width, image.height };
+	}
+
+	void D3D11Backend::destroyTexture(Texture texture)
+	{
+		if (texture.id == 0 || texture.id > textures.size())
+			return;
+
+		textures[static_cast<std::size_t>(texture.id - 1)].Reset();
 	}
 
 	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> D3D11Backend::createTextureView(
