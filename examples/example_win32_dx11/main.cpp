@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
+#include <cstdio>
 #include <cstring>
 #include <d3d11.h>
 #include <string>
@@ -326,19 +327,22 @@ int main()
 		ui.image({ 830.0f, 224.0f, 128.0f, 128.0f }, texture, orbis::Color::hex(0x66CCFF, 0.75f));
 		ui.line({ 304.0f, 398.0f }, { 528.0f, 398.0f }, orbis::Color::hex(0xFF0000), 2.0f);
 
-		/*
-		ui.pushClipRect({ 100.0f, 480.0f, 180.0f, 80.0f });
-		ui.fillRect({ 60.0f, 460.0f, 260.0f, 120.0f }, orbis::Color::hex(0x00CC88));
-		ui.pushClipRect({ 160.0f, 500.0f, 80.0f, 40.0f });
-		ui.fillRect({ 120.0f, 490.0f, 230.0f, 60.0f }, orbis::Color::hex(0xFFFFFF));
-		ui.popClipRect();
-		ui.popClipRect();
-		*/
-
 		orbis::Font& bodyFont = fontAtlas.fonts[0];
 		orbis::Font& iconFont = fontAtlas.fonts[1];
 		ui.text({ 108.0f, 484.0f }, "Orbis text rendering", bodyFont, fontAtlasTexture, orbis::Color::hex(0xFFFFFF));
 		ui.text({ 100.0f, 524.0f }, iconText, iconFont, fontAtlasTexture, orbis::Color::hex(0xFFFFFF));
+
+		const orbis::Vec2 mouse = ui.mousePosition();
+		char mouseText[64]{};
+		std::snprintf(mouseText, sizeof(mouseText), "Mouse: %.0f, %.0f", mouse.x, mouse.y);
+		ui.text({ 100.0f, 584.0f }, mouseText, bodyFont, fontAtlasTexture, orbis::Color::hex(0xFFFFFF));
+
+		const orbis::Color white = orbis::Color::hex(0xFFFFFF);
+		const orbis::Color gray = orbis::Color::hex(0x808080);
+
+		ui.fillRect({ 100.0f, 616.0f, 32.0f, 32.0f }, ui.mouseButtonDown(orbis::MouseButton::left) ? gray : white, 3.0f);
+		ui.fillRect({ 140.0f, 616.0f, 32.0f, 32.0f }, ui.mouseButtonDown(orbis::MouseButton::middle) ? gray : white, 3.0f);
+		ui.fillRect({ 180.0f, 616.0f, 32.0f, 32.0f }, ui.mouseButtonDown(orbis::MouseButton::right) ? gray : white, 3.0f);
 
 		ui.render();
 

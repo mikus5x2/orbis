@@ -28,7 +28,12 @@ namespace orbis
 		bool handleMessage(UINT message, WPARAM wParam, LPARAM lParam);
 
 	private:
+		void updateMousePosition(LPARAM lParam);
+		void updateMouseButton(MouseButton button, bool down, LPARAM lParam);
+		void clearMouseButtons();
+
 		Context* context = nullptr;
 		HWND hwnd = nullptr;
+		std::uint8_t mouseButtons = 0;
 	};
 }

@@ -74,6 +74,17 @@ namespace orbis
 			}
 			return nullptr;
 		}
+
+		std::uint8_t mouseButtonMask(MouseButton button) noexcept
+		{
+			switch (button)
+			{
+			case MouseButton::left: return 1u;
+			case MouseButton::right: return 2u;
+			case MouseButton::middle: return 4u;
+			}
+			return 0u;
+		}
 	}
 
 	struct Context::Impl
@@ -83,6 +94,8 @@ namespace orbis
 		float scale = 1.0f;
 		std::uintptr_t atlasTextureId = 0;
 		Vec2 whiteUv{ 0.5f, 0.5f };
+		Vec2 mousePosition;
+		std::uint8_t mouseButtons = 0;
 		std::vector<Rect> clipStack;
 
 		Rect currentClip() const
@@ -424,5 +437,29 @@ namespace orbis
 	void Context::setScale(float value) noexcept
 	{
 		impl->scale = value > 0.0f ? value : 1.0f;
+	}
+
+	Vec2 Context::mousePosition() const noexcept
+	{
+		return impl->mousePosition;
+	}
+
+	bool Context::mouseButtonDown(MouseButton button) const noexcept
+	{
+		return (impl->mouseButtons & mouseButtonMask(button)) != 0;
+	}
+
+	void Context::setMousePosition(Vec2 position) noexcept
+	{
+		impl->mousePosition = position;
+	}
+
+	void Context::setMouseButtonDown(MouseButton button, bool down) noexcept
+	{
+		const std::uint8_t mask = mouseButtonMask(button);
+		if (down)
+			impl->mouseButtons |= mask;
+		else
+			impl->mouseButtons &= static_cast<std::uint8_t>(~mask);
 	}
 }

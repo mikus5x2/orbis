@@ -101,6 +101,13 @@ namespace orbis
 		}
 	};
 
+	enum class MouseButton : std::uint8_t
+	{
+		left,
+		right,
+		middle
+	};
+
 	struct Gradient
 	{
 		Color topLeft;
@@ -250,6 +257,10 @@ namespace orbis
 		const DrawData& drawData() const noexcept;
 		float scale() const noexcept;
 		void setScale(float value) noexcept;
+		Vec2 mousePosition() const noexcept;
+		bool mouseButtonDown(MouseButton button) const noexcept;
+		void setMousePosition(Vec2 position) noexcept;
+		void setMouseButtonDown(MouseButton button, bool down) noexcept;
 
 		Context(const Context&) = delete;
 		Context& operator=(const Context&) = delete;
