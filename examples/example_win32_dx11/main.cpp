@@ -383,13 +383,17 @@ int main()
 		ui.text({ 100.0f, 660.0f }, wheelText, bodyFont, fontAtlasTexture, white);
 
 		char infoText[128]{};
-		std::snprintf(infoText, sizeof(infoText),
-			"overlay:%d captureM:%d captureK:%d mods:%d",
-			overlay ? 1 : 0,
-			ui.wantCaptureMouse() ? 1 : 0,
-			ui.wantCaptureKeyboard() ? 1 : 0,
-			static_cast<int>(ui.keyMods()));
+		std::snprintf(infoText, sizeof(infoText), "overlay:%d captureM:%d captureK:%d mods:%d", overlay ? 1 : 0, ui.wantCaptureMouse() ? 1 : 0, ui.wantCaptureKeyboard() ? 1 : 0, static_cast<int>(ui.keyMods()));
 		ui.text({ 100.0f, 700.0f }, infoText, bodyFont, fontAtlasTexture, orbis::Color::hex(0xFFCC00));
+
+		ui.pushId("test scope");
+		orbis::Id scoped = ui.id("button");
+		ui.popId();
+		orbis::Id root = ui.id("button");
+
+		char idText[128]{};
+		std::snprintf(idText, sizeof(idText), "id scoped:%llu root:%llu diff:%d", static_cast<unsigned long long>(scoped), static_cast<unsigned long long>(root), scoped != root ? 1 : 0);
+		ui.text({ 100.0f, 736.0f }, idText, bodyFont, fontAtlasTexture, orbis::Color::hex(0xFFCC00));
 
 		ui.render();
 

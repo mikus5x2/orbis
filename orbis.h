@@ -255,6 +255,7 @@ namespace orbis
 	};
 
 	using Index = std::uint32_t;
+	using Id = std::uint64_t;
 
 	struct Vertex
 	{
@@ -322,6 +323,11 @@ namespace orbis
 		Cursor cursor() const noexcept;
 		bool wantCaptureMouse() const noexcept;
 		bool wantCaptureKeyboard() const noexcept;
+		Id id(std::string_view label) const noexcept;
+		Id id(std::uint64_t value) const noexcept;
+		void pushId(std::string_view label);
+		void pushId(std::uint64_t value);
+		void popId();
 		void setMousePosition(Vec2 position) noexcept;
 		void setMouseButtonDown(MouseButton button, bool down) noexcept;
 		void setMouseWheel(float delta) noexcept;

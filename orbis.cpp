@@ -11,6 +11,20 @@ namespace orbis
 	namespace
 	{
 		constexpr std::size_t kKeyStateCount = 256;
+		constexpr Id kIdSeed = 14695981039346656037ull;
+		constexpr Id kIdPrime = 1099511628211ull;
+
+		Id hashBytes(Id seed, const void* data, std::size_t size) noexcept
+		{
+			const auto* bytes = static_cast<const unsigned char*>(data);
+			Id hash = seed;
+			for (std::size_t i = 0; i < size; ++i)
+			{
+				hash ^= bytes[i];
+				hash *= kIdPrime;
+			}
+			return hash;
+		}
 
 		std::uint32_t decodeUtf8(std::string_view text, std::size_t& index) noexcept
 		{
@@ -145,7 +159,13 @@ namespace orbis
 		Cursor cursorShape = Cursor::arrow;
 		bool wantCaptureMouse = false;
 		bool wantCaptureKeyboard = false;
+		std::vector<Id> idStack;
 		std::vector<Rect> clipStack;
+
+		Id currentId() const noexcept
+		{
+			return idStack.empty() ? kIdSeed : idStack.back();
+		}
 
 		Rect currentClip() const
 		{
@@ -221,6 +241,7 @@ namespace orbis
 		impl->textInput.swap(impl->pendingTextInput);
 		impl->pendingTextInput.clear();
 		impl->cursorShape = Cursor::arrow;
+		impl->idStack.clear();
 		impl->clipStack.clear();
 		impl->data.displaySize = impl->displaySize;
 		impl->data.vertices.clear();
@@ -596,6 +617,32 @@ namespace orbis
 	bool Context::wantCaptureKeyboard() const noexcept
 	{
 		return impl->wantCaptureKeyboard;
+	}
+
+	Id Context::id(std::string_view label) const noexcept
+	{
+		return hashBytes(impl->currentId(), label.data(), label.size());
+	}
+
+	Id Context::id(std::uint64_t value) const noexcept
+	{
+		return hashBytes(impl->currentId(), &value, sizeof(value));
+	}
+
+	void Context::pushId(std::string_view label)
+	{
+		impl->idStack.push_back(hashBytes(impl->currentId(), label.data(), label.size()));
+	}
+
+	void Context::pushId(std::uint64_t value)
+	{
+		impl->idStack.push_back(hashBytes(impl->currentId(), &value, sizeof(value)));
+	}
+
+	void Context::popId()
+	{
+		if (!impl->idStack.empty())
+			impl->idStack.pop_back();
 	}
 
 	void Context::setMousePosition(Vec2 position) noexcept
