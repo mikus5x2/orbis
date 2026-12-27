@@ -326,6 +326,7 @@ namespace orbis
 		Id hoveredId() const noexcept;
 		Id activeId() const noexcept;
 		Id focusedId() const noexcept;
+		bool hitTest(Rect rect) const noexcept;
 		Id id(std::string_view label) const noexcept;
 		Id id(std::uint64_t value) const noexcept;
 		void pushId(std::string_view label);

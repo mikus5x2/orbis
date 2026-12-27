@@ -638,6 +638,16 @@ namespace orbis
 		return impl->focusedId;
 	}
 
+	bool Context::hitTest(Rect rect) const noexcept
+	{
+		const Rect clip = impl->currentClip();
+		if (clip.width <= 0.0f || clip.height <= 0.0f)
+			return false;
+
+		const Vec2 mouse = impl->toPixels(impl->mousePosition);
+		return impl->toPixels(rect).contains(mouse) && clip.contains(mouse);
+	}
+
 	Id Context::id(std::string_view label) const noexcept
 	{
 		return hashBytes(impl->currentId(), label.data(), label.size());
