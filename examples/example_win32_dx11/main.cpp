@@ -283,9 +283,9 @@ int main()
 
 	orbis::Gradient fade{
 	.topLeft = orbis::Color::hex(0x7B8FCB, 1.0f),
-	.topRight = orbis::Color::hex(0x7B8FCB, 0.0f), 
+	.topRight = orbis::Color::hex(0x7B8FCB, 0.0f),
 	.bottomRight = orbis::Color::hex(0x7B8FCB, 0.0f),
-	.bottomLeft = orbis::Color::hex(0x7B8FCB, 1.0f)  
+	.bottomLeft = orbis::Color::hex(0x7B8FCB, 1.0f)
 	};
 
 	int exitCode = 0;
@@ -338,8 +338,8 @@ int main()
 		std::snprintf(mouseText, sizeof(mouseText), "Mouse: %.0f, %.0f", mouse.x, mouse.y);
 		ui.text({ 100.0f, 584.0f }, mouseText, bodyFont, fontAtlasTexture, orbis::Color::hex(0xFFFFFF));
 
-		const orbis::Color white = orbis::Color::hex(0xFFFFFF);
-		const orbis::Color gray = orbis::Color::hex(0x808080);
+		orbis::Color white = orbis::Color::hex(0xFFFFFF);
+		orbis::Color gray = orbis::Color::hex(0x808080);
 
 		ui.fillRect({ 100.0f, 616.0f, 32.0f, 32.0f }, ui.mouseButtonDown(orbis::MouseButton::left) ? gray : white, 3.0f);
 		ui.fillRect({ 140.0f, 616.0f, 32.0f, 32.0f }, ui.mouseButtonDown(orbis::MouseButton::middle) ? gray : white, 3.0f);

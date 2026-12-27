@@ -9,6 +9,7 @@
 #endif
 
 #include <Windows.h>
+#include <array>
 #include "../orbis.h"
 
 namespace orbis
@@ -32,10 +33,15 @@ namespace orbis
 		void updateMousePosition(std::int16_t x, std::int16_t y);
 		void updateMouseButton(MouseButton button, bool down, LPARAM lParam);
 		void clearMouseButtons();
+		void updateKey(WPARAM virtualKey, LPARAM lParam, bool down);
+		void clearKeys();
+		void handleTextInput(WPARAM wParam);
 
 		Context* context = nullptr;
 		HWND hwnd = nullptr;
 		std::uint8_t mouseButtons = 0;
 		float pendingWheel = 0.0f;
+		std::array<std::uint8_t, 256> keysDown{};
+		std::uint16_t pendingHighSurrogate = 0;
 	};
 }

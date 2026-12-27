@@ -2,11 +2,15 @@
 #include "orbis_draw.h"
 
 #include <algorithm>
+#include <array>
+#include <string>
 
 namespace orbis
 {
 	namespace
 	{
+		constexpr std::size_t kKeyStateCount = 256;
+
 		std::uint32_t decodeUtf8(std::string_view text, std::size_t& index) noexcept
 		{
 			const auto byteAt = [&](std::size_t offset) noexcept -> std::uint32_t
@@ -85,6 +89,32 @@ namespace orbis
 			}
 			return 0u;
 		}
+
+		void appendUtf8(std::string& output, std::uint32_t codepoint)
+		{
+			if (codepoint < 0x80u)
+			{
+				output.push_back(static_cast<char>(codepoint));
+			}
+			else if (codepoint < 0x800u)
+			{
+				output.push_back(static_cast<char>(0xC0u | (codepoint >> 6)));
+				output.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+			}
+			else if (codepoint < 0x10000u)
+			{
+				output.push_back(static_cast<char>(0xE0u | (codepoint >> 12)));
+				output.push_back(static_cast<char>(0x80u | ((codepoint >> 6) & 0x3Fu)));
+				output.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+			}
+			else
+			{
+				output.push_back(static_cast<char>(0xF0u | (codepoint >> 18)));
+				output.push_back(static_cast<char>(0x80u | ((codepoint >> 12) & 0x3Fu)));
+				output.push_back(static_cast<char>(0x80u | ((codepoint >> 6) & 0x3Fu)));
+				output.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+			}
+		}
 	}
 
 	struct Context::Impl
@@ -97,6 +127,13 @@ namespace orbis
 		Vec2 mousePosition;
 		std::uint8_t mouseButtons = 0;
 		float mouseWheelDelta = 0.0f;
+		std::array<std::uint8_t, kKeyStateCount> keysDown{};
+		std::array<std::uint8_t, kKeyStateCount> keysPressed{};
+		std::array<std::uint8_t, kKeyStateCount> keysReleased{};
+		std::array<std::uint8_t, kKeyStateCount> pendingKeysPressed{};
+		std::array<std::uint8_t, kKeyStateCount> pendingKeysReleased{};
+		std::string textInput;
+		std::string pendingTextInput;
 		std::vector<Rect> clipStack;
 
 		Rect currentClip() const
@@ -146,6 +183,12 @@ namespace orbis
 
 	void Context::newFrame()
 	{
+		impl->keysPressed = impl->pendingKeysPressed;
+		impl->keysReleased = impl->pendingKeysReleased;
+		impl->pendingKeysPressed.fill(0);
+		impl->pendingKeysReleased.fill(0);
+		impl->textInput.swap(impl->pendingTextInput);
+		impl->pendingTextInput.clear();
 		impl->clipStack.clear();
 		impl->data.displaySize = impl->displaySize;
 		impl->data.vertices.clear();
@@ -455,6 +498,29 @@ namespace orbis
 		return impl->mouseWheelDelta;
 	}
 
+	bool Context::keyDown(Key key) const noexcept
+	{
+		const auto index = static_cast<std::size_t>(key);
+		return index < kKeyStateCount && impl->keysDown[index] != 0;
+	}
+
+	bool Context::keyPressed(Key key) const noexcept
+	{
+		const auto index = static_cast<std::size_t>(key);
+		return index < kKeyStateCount && impl->keysPressed[index] != 0;
+	}
+
+	bool Context::keyReleased(Key key) const noexcept
+	{
+		const auto index = static_cast<std::size_t>(key);
+		return index < kKeyStateCount && impl->keysReleased[index] != 0;
+	}
+
+	std::string_view Context::textInput() const noexcept
+	{
+		return impl->textInput;
+	}
+
 	void Context::setMousePosition(Vec2 position) noexcept
 	{
 		impl->mousePosition = position;
@@ -472,5 +538,30 @@ namespace orbis
 	void Context::setMouseWheel(float delta) noexcept
 	{
 		impl->mouseWheelDelta = delta;
+	}
+
+	void Context::setKeyDown(Key key, bool down) noexcept
+	{
+		const auto index = static_cast<std::size_t>(key);
+		if (index >= kKeyStateCount)
+			return;
+
+		const bool wasDown = impl->keysDown[index] != 0;
+		if (down == wasDown)
+			return;
+
+		impl->keysDown[index] = down ? 1u : 0u;
+		if (down)
+			impl->pendingKeysPressed[index] = 1u;
+		else
+			impl->pendingKeysReleased[index] = 1u;
+	}
+
+	void Context::addTextInput(std::uint32_t codepoint)
+	{
+		if (codepoint == 0 || codepoint > 0x10FFFFu || (codepoint >= 0xD800u && codepoint <= 0xDFFFu))
+			return;
+
+		appendUtf8(impl->pendingTextInput, codepoint);
 	}
 }

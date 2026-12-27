@@ -108,6 +108,25 @@ namespace orbis
 		middle
 	};
 
+	enum class Key : std::uint8_t
+	{
+		a, b, c, d, e, f, g, h, i, j, k, l, m,
+		n, o, p, q, r, s, t, u, v, w, x, y, z,
+		digit0, digit1, digit2, digit3, digit4, digit5, digit6, digit7, digit8, digit9,
+		f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12,
+		escape, tab, capsLock, space, enter, backspace,
+		insert, deleteKey, home, end, pageUp, pageDown,
+		up, down, left, right,
+		leftShift, rightShift, leftControl, rightControl,
+		leftAlt, rightAlt, leftSuper, rightSuper,
+		minus, equal, leftBracket, rightBracket, backslash,
+		semicolon, apostrophe, grave, comma, period, slash,
+		printScreen, scrollLock, pause, menu,
+		numLock, numpad0, numpad1, numpad2, numpad3, numpad4,
+		numpad5, numpad6, numpad7, numpad8, numpad9,
+		numpadMultiply, numpadAdd, numpadSubtract, numpadDecimal, numpadDivide
+	};
+
 	struct Gradient
 	{
 		Color topLeft;
@@ -260,9 +279,15 @@ namespace orbis
 		Vec2 mousePosition() const noexcept;
 		bool mouseButtonDown(MouseButton button) const noexcept;
 		float mouseWheel() const noexcept;
+		bool keyDown(Key key) const noexcept;
+		bool keyPressed(Key key) const noexcept;
+		bool keyReleased(Key key) const noexcept;
+		std::string_view textInput() const noexcept;
 		void setMousePosition(Vec2 position) noexcept;
 		void setMouseButtonDown(MouseButton button, bool down) noexcept;
 		void setMouseWheel(float delta) noexcept;
+		void setKeyDown(Key key, bool down) noexcept;
+		void addTextInput(std::uint32_t codepoint);
 
 		Context(const Context&) = delete;
 		Context& operator=(const Context&) = delete;
