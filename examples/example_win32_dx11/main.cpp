@@ -399,8 +399,8 @@ int main()
 
 		state.d3d.context->OMSetRenderTargets(1, state.d3d.renderTargetView.GetAddressOf(), nullptr);
 		state.d3d.context->ClearRenderTargetView(state.d3d.renderTargetView.Get(), clearColor);
-
 		renderer.draw(ui.drawData());
+
 
 		if (FAILED(state.d3d.swapChain->Present(1, 0)))
 		{

@@ -323,6 +323,9 @@ namespace orbis
 		Cursor cursor() const noexcept;
 		bool wantCaptureMouse() const noexcept;
 		bool wantCaptureKeyboard() const noexcept;
+		Id hoveredId() const noexcept;
+		Id activeId() const noexcept;
+		Id focusedId() const noexcept;
 		Id id(std::string_view label) const noexcept;
 		Id id(std::uint64_t value) const noexcept;
 		void pushId(std::string_view label);
@@ -336,6 +339,9 @@ namespace orbis
 		void setCursor(Cursor cursor) noexcept;
 		void setWantCaptureMouse(bool value) noexcept;
 		void setWantCaptureKeyboard(bool value) noexcept;
+		void setHoveredId(Id value) noexcept;
+		void setActiveId(Id value) noexcept;
+		void setFocusedId(Id value) noexcept;
 
 		Context(const Context&) = delete;
 		Context& operator=(const Context&) = delete;

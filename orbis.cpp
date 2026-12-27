@@ -159,6 +159,9 @@ namespace orbis
 		Cursor cursorShape = Cursor::arrow;
 		bool wantCaptureMouse = false;
 		bool wantCaptureKeyboard = false;
+		Id hoveredId = 0;
+		Id activeId = 0;
+		Id focusedId = 0;
 		std::vector<Id> idStack;
 		std::vector<Rect> clipStack;
 
@@ -230,6 +233,7 @@ namespace orbis
 
 		impl->wantCaptureMouse = false;
 		impl->wantCaptureKeyboard = false;
+		impl->hoveredId = 0;
 		impl->mouseButtonsPressed = impl->pendingMouseButtonsPressed;
 		impl->mouseButtonsReleased = impl->pendingMouseButtonsReleased;
 		impl->pendingMouseButtonsPressed = 0;
@@ -619,6 +623,21 @@ namespace orbis
 		return impl->wantCaptureKeyboard;
 	}
 
+	Id Context::hoveredId() const noexcept
+	{
+		return impl->hoveredId;
+	}
+
+	Id Context::activeId() const noexcept
+	{
+		return impl->activeId;
+	}
+
+	Id Context::focusedId() const noexcept
+	{
+		return impl->focusedId;
+	}
+
 	Id Context::id(std::string_view label) const noexcept
 	{
 		return hashBytes(impl->currentId(), label.data(), label.size());
@@ -712,5 +731,20 @@ namespace orbis
 	void Context::setWantCaptureKeyboard(bool value) noexcept
 	{
 		impl->wantCaptureKeyboard = value;
+	}
+
+	void Context::setHoveredId(Id value) noexcept
+	{
+		impl->hoveredId = value;
+	}
+
+	void Context::setActiveId(Id value) noexcept
+	{
+		impl->activeId = value;
+	}
+
+	void Context::setFocusedId(Id value) noexcept
+	{
+		impl->focusedId = value;
 	}
 }
