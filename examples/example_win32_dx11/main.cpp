@@ -53,6 +53,32 @@ namespace
 		return "assets\\fonts\\lucide.ttf";
 	}
 
+	void appendUtf8(std::string& out, std::uint32_t codepoint)
+	{
+		if (codepoint < 0x80u)
+		{
+			out.push_back(static_cast<char>(codepoint));
+		}
+		else if (codepoint < 0x800u)
+		{
+			out.push_back(static_cast<char>(0xC0u | (codepoint >> 6)));
+			out.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+		}
+		else if (codepoint < 0x10000u)
+		{
+			out.push_back(static_cast<char>(0xE0u | (codepoint >> 12)));
+			out.push_back(static_cast<char>(0x80u | ((codepoint >> 6) & 0x3Fu)));
+			out.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+		}
+		else
+		{
+			out.push_back(static_cast<char>(0xF0u | (codepoint >> 18)));
+			out.push_back(static_cast<char>(0x80u | ((codepoint >> 12) & 0x3Fu)));
+			out.push_back(static_cast<char>(0x80u | ((codepoint >> 6) & 0x3Fu)));
+			out.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+		}
+	}
+
 	bool CreateRenderTargetView(D3D11Context& context)
 	{
 		ComPtr<ID3D11Texture2D> backBuffer;
@@ -229,8 +255,14 @@ int main()
 		{ fontIconPath.c_str(), 32.0f, iconCodepoints }
 	};
 
-	orbis::FontAtlas fontAtlas = orbis::loadFontAtlas(fontSources);
+	platform.newFrame();
+
+	orbis::FontAtlas fontAtlas = orbis::loadFontAtlas(fontSources, ui.scale());
 	orbis::Texture fontAtlasTexture = renderer.createTexture(fontAtlas.image);
+
+	std::string iconText;
+	for (std::uint32_t codepoint : iconCodepoints)
+		appendUtf8(iconText, codepoint);
 
 	ShowWindow(window, SW_SHOWDEFAULT);
 	UpdateWindow(window);
@@ -301,6 +333,11 @@ int main()
 
 		if (fontAtlasTexture.id != 0)
 			ui.image({ 680.0f, 420.0f, 256.0f, 256.0f }, fontAtlasTexture);
+
+		orbis::Font& bodyFont = fontAtlas.fonts[0];
+		orbis::Font& iconFont = fontAtlas.fonts[1];
+		ui.text({ 108.0f, 484.0f }, "Orbis text rendering", bodyFont, fontAtlasTexture, orbis::Color::hex(0xFFFFFF));
+		ui.text({ 100.0f, 524.0f }, iconText, iconFont, fontAtlasTexture, orbis::Color::hex(0xFFFFFF));
 
 		ui.render();
 

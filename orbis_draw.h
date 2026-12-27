@@ -7,6 +7,7 @@ namespace orbis::detail
 	void addQuad(DrawData& data, Rect rect, std::uint32_t color);
 	void addQuad(DrawData& data, Rect rect, const Gradient& gradient);
 	void addGradientQuad(DrawData& data, Rect bounds, const Gradient& gradient, Rect quad);
+	void addTexturedQuad(DrawData& data, Rect rect, Rect uv, std::uint32_t color);
 	void addImage(DrawData& data, Rect rect, std::uint32_t color);
 	void addSegment(DrawData& data, Vec2 from, Vec2 to, std::uint32_t fromColor, std::uint32_t toColor, float halfThickness);
 	void addRoundedRectFill(DrawData& data, Rect rect, float rounding, std::uint32_t color);

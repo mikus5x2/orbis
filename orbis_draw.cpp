@@ -11,7 +11,7 @@ namespace orbis::detail
 	{
 		constexpr float kPi = std::numbers::pi_v<float>;
 		constexpr float kAaSize = 1.0f;
-		constexpr Vec2 kWhiteUv{ 0.0f, 0.0f };
+		constexpr Vec2 kWhiteUv{ 0.5f, 0.5f };
 		constexpr float kArcTolerance = 0.1f;
 		constexpr int kMinArcSegments = 16;
 		constexpr int kMaxArcSegments = 256;
@@ -242,8 +242,8 @@ namespace orbis::detail
 			const int cornerSegments = roundedRectSegments(rounding + half);
 			const float maxInset = smallest * 0.5f;
 			const float width = std::max(thickness, kAaSize);
-			const float innerOpaqueInset = width - half;
-			const float innerFeatherInset = std::min(width + half, maxInset);
+			const float innerOpaqueInset = std::clamp(width - half, 0.0f, maxInset);
+			const float innerFeatherInset = std::clamp(width + half, 0.0f, maxInset);
 			const CornerTable table = makeCornerTable(cornerSegments);
 
 			PathBuffer outerFringe;
@@ -327,21 +327,30 @@ namespace orbis::detail
 		addQuad(data, quad, topLeft, topRight, bottomRight, bottomLeft);
 	}
 
-	void addImage(DrawData& data, Rect rect, std::uint32_t color)
+	void addTexturedQuad(DrawData& data, Rect rect, Rect uv, std::uint32_t color)
 	{
 		const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
 		const float left = rect.x;
 		const float top = rect.y;
 		const float right = rect.right();
 		const float bottom = rect.bottom();
+		const float u0 = uv.x;
+		const float v0 = uv.y;
+		const float u1 = uv.right();
+		const float v1 = uv.bottom();
 
-		addVertex(data, { left, top }, { 0.0f, 0.0f }, color);
-		addVertex(data, { right, top }, { 1.0f, 0.0f }, color);
-		addVertex(data, { right, bottom }, { 1.0f, 1.0f }, color);
-		addVertex(data, { left, bottom }, { 0.0f, 1.0f }, color);
+		addVertex(data, { left, top }, { u0, v0 }, color);
+		addVertex(data, { right, top }, { u1, v0 }, color);
+		addVertex(data, { right, bottom }, { u1, v1 }, color);
+		addVertex(data, { left, bottom }, { u0, v1 }, color);
 
 		addTriangle(data, baseVertex + 0, baseVertex + 1, baseVertex + 2);
 		addTriangle(data, baseVertex + 0, baseVertex + 2, baseVertex + 3);
+	}
+
+	void addImage(DrawData& data, Rect rect, std::uint32_t color)
+	{
+		addTexturedQuad(data, rect, { 0.0f, 0.0f, 1.0f, 1.0f }, color);
 	}
 
 	void addSegment(DrawData& data, Vec2 from, Vec2 to, std::uint32_t fromColor, std::uint32_t toColor, float halfThickness)

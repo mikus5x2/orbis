@@ -1,8 +1,81 @@
 #include "orbis.h"
 #include "orbis_draw.h"
 
+#include <algorithm>
+
 namespace orbis
 {
+	namespace
+	{
+		std::uint32_t decodeUtf8(std::string_view text, std::size_t& index) noexcept
+		{
+			const auto byteAt = [&](std::size_t offset) noexcept -> std::uint32_t
+			{
+				return offset < text.size() ? static_cast<unsigned char>(text[offset]) : 0u;
+			};
+
+			const std::uint32_t lead = byteAt(index);
+			if (lead < 0x80u)
+			{
+				++index;
+				return lead;
+			}
+
+			if ((lead & 0xE0u) == 0xC0u && lead >= 0xC2u)
+			{
+				const std::uint32_t b1 = byteAt(index + 1);
+				if ((b1 & 0xC0u) == 0x80u)
+				{
+					index += 2;
+					return ((lead & 0x1Fu) << 6) | (b1 & 0x3Fu);
+				}
+			}
+			else if ((lead & 0xF0u) == 0xE0u)
+			{
+				const std::uint32_t b1 = byteAt(index + 1);
+				const std::uint32_t b2 = byteAt(index + 2);
+				if ((b1 & 0xC0u) == 0x80u && (b2 & 0xC0u) == 0x80u)
+				{
+					const std::uint32_t codepoint = ((lead & 0x0Fu) << 12) | ((b1 & 0x3Fu) << 6) | (b2 & 0x3Fu);
+					if (codepoint >= 0x800u && (codepoint < 0xD800u || codepoint > 0xDFFFu))
+					{
+						index += 3;
+						return codepoint;
+					}
+				}
+			}
+			else if ((lead & 0xF8u) == 0xF0u)
+			{
+				const std::uint32_t b1 = byteAt(index + 1);
+				const std::uint32_t b2 = byteAt(index + 2);
+				const std::uint32_t b3 = byteAt(index + 3);
+				if ((b1 & 0xC0u) == 0x80u && (b2 & 0xC0u) == 0x80u && (b3 & 0xC0u) == 0x80u)
+				{
+					const std::uint32_t codepoint = ((lead & 0x07u) << 18) | ((b1 & 0x3Fu) << 12)
+						| ((b2 & 0x3Fu) << 6) | (b3 & 0x3Fu);
+					if (codepoint >= 0x10000u && codepoint <= 0x10FFFFu)
+					{
+						index += 4;
+						return codepoint;
+					}
+				}
+			}
+
+			++index;
+			return 0xFFFDu;
+		}
+
+		const Glyph* findGlyph(const Font& font, std::uint32_t codepoint) noexcept
+		{
+			for (const Glyph& glyph : font.glyphs)
+			{
+				if (glyph.codepoint == codepoint)
+					return &glyph;
+			}
+			return nullptr;
+		}
+	}
+
 	struct Context::Impl
 	{
 		DrawData data;
@@ -15,6 +88,16 @@ namespace orbis
 			if (!clipStack.empty())
 				return clipStack.back();
 			return { 0.0f, 0.0f, displaySize.x, displaySize.y };
+		}
+
+		Vec2 toPixels(Vec2 value) const noexcept
+		{
+			return { value.x * scale, value.y * scale };
+		}
+
+		Rect toPixels(Rect rect) const noexcept
+		{
+			return { rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale };
 		}
 
 		template <typename Emit>
@@ -53,12 +136,14 @@ namespace orbis
 		if (rect.width <= 0.0f || rect.height <= 0.0f)
 			return;
 
+		const Rect scaledRect = impl->toPixels(rect);
+		const float scaledRounding = rounding * impl->scale;
 		impl->submit([&](DrawData& data)
 		{
-			if (rounding <= 0.0f)
-				detail::addQuad(data, rect, color.packed());
+			if (scaledRounding <= 0.0f)
+				detail::addQuad(data, scaledRect, color.packed());
 			else
-				detail::addRoundedRectFill(data, rect, rounding, color.packed());
+				detail::addRoundedRectFill(data, scaledRect, scaledRounding, color.packed());
 		});
 	}
 
@@ -67,12 +152,14 @@ namespace orbis
 		if (rect.width <= 0.0f || rect.height <= 0.0f)
 			return;
 
+		const Rect scaledRect = impl->toPixels(rect);
+		const float scaledRounding = rounding * impl->scale;
 		impl->submit([&](DrawData& data)
 		{
-			if (rounding <= 0.0f)
-				detail::addQuad(data, rect, gradient);
+			if (scaledRounding <= 0.0f)
+				detail::addQuad(data, scaledRect, gradient);
 			else
-				detail::addRoundedRectFill(data, rect, rounding, gradient);
+				detail::addRoundedRectFill(data, scaledRect, scaledRounding, gradient);
 		});
 	}
 
@@ -87,20 +174,23 @@ namespace orbis
 			return;
 		}
 
+		const Rect scaledRect = impl->toPixels(rect);
+		const float scaledThickness = thickness * impl->scale;
+		const float scaledRounding = rounding * impl->scale;
 		const std::uint32_t packedColor = color.packed();
 		impl->submit([&](DrawData& data)
 		{
-			if (rounding <= 0.0f)
+			if (scaledRounding <= 0.0f)
 			{
-				const float innerHeight = rect.height - thickness * 2.0f;
-				detail::addQuad(data, { rect.x, rect.y, rect.width, thickness }, packedColor);
-				detail::addQuad(data, { rect.x, rect.bottom() - thickness, rect.width, thickness }, packedColor);
-				detail::addQuad(data, { rect.x, rect.y + thickness, thickness, innerHeight }, packedColor);
-				detail::addQuad(data, { rect.right() - thickness, rect.y + thickness, thickness, innerHeight }, packedColor);
+				const float innerHeight = scaledRect.height - scaledThickness * 2.0f;
+				detail::addQuad(data, { scaledRect.x, scaledRect.y, scaledRect.width, scaledThickness }, packedColor);
+				detail::addQuad(data, { scaledRect.x, scaledRect.bottom() - scaledThickness, scaledRect.width, scaledThickness }, packedColor);
+				detail::addQuad(data, { scaledRect.x, scaledRect.y + scaledThickness, scaledThickness, innerHeight }, packedColor);
+				detail::addQuad(data, { scaledRect.right() - scaledThickness, scaledRect.y + scaledThickness, scaledThickness, innerHeight }, packedColor);
 			}
 			else
 			{
-				detail::addRoundedRectStroke(data, rect, rounding, thickness, packedColor);
+				detail::addRoundedRectStroke(data, scaledRect, scaledRounding, scaledThickness, packedColor);
 			}
 		});
 	}
@@ -116,19 +206,22 @@ namespace orbis
 			return;
 		}
 
+		const Rect scaledRect = impl->toPixels(rect);
+		const float scaledThickness = thickness * impl->scale;
+		const float scaledRounding = rounding * impl->scale;
 		impl->submit([&](DrawData& data)
 		{
-			if (rounding <= 0.0f)
+			if (scaledRounding <= 0.0f)
 			{
-				const float innerHeight = rect.height - thickness * 2.0f;
-				detail::addGradientQuad(data, rect, gradient, { rect.x, rect.y, rect.width, thickness });
-				detail::addGradientQuad(data, rect, gradient, { rect.x, rect.bottom() - thickness, rect.width, thickness });
-				detail::addGradientQuad(data, rect, gradient, { rect.x, rect.y + thickness, thickness, innerHeight });
-				detail::addGradientQuad(data, rect, gradient, { rect.right() - thickness, rect.y + thickness, thickness, innerHeight });
+				const float innerHeight = scaledRect.height - scaledThickness * 2.0f;
+				detail::addGradientQuad(data, scaledRect, gradient, { scaledRect.x, scaledRect.y, scaledRect.width, scaledThickness });
+				detail::addGradientQuad(data, scaledRect, gradient, { scaledRect.x, scaledRect.bottom() - scaledThickness, scaledRect.width, scaledThickness });
+				detail::addGradientQuad(data, scaledRect, gradient, { scaledRect.x, scaledRect.y + scaledThickness, scaledThickness, innerHeight });
+				detail::addGradientQuad(data, scaledRect, gradient, { scaledRect.right() - scaledThickness, scaledRect.y + scaledThickness, scaledThickness, innerHeight });
 			}
 			else
 			{
-				detail::addRoundedRectStroke(data, rect, rounding, thickness, gradient);
+				detail::addRoundedRectStroke(data, scaledRect, scaledRounding, scaledThickness, gradient);
 			}
 		});
 	}
@@ -140,9 +233,11 @@ namespace orbis
 
 	void Context::line(Vec2 from, Vec2 to, Color fromColor, Color toColor, float thickness)
 	{
+		const Vec2 scaledFrom = impl->toPixels(from);
+		const Vec2 scaledTo = impl->toPixels(to);
 		impl->submit([&](DrawData& data)
 		{
-			detail::addSegment(data, from, to, fromColor.packed(), toColor.packed(), thickness * 0.5f);
+			detail::addSegment(data, scaledFrom, scaledTo, fromColor.packed(), toColor.packed(), thickness * 0.5f * impl->scale);
 		});
 	}
 
@@ -156,9 +251,11 @@ namespace orbis
 		if (radius <= 0.0f)
 			return;
 
+		const Vec2 scaledCenter = impl->toPixels(center);
+		const float scaledRadius = radius * impl->scale;
 		impl->submit([&](DrawData& data)
 		{
-			detail::addFillCircle(data, center, radius, innerColor.packed(), outerColor.packed());
+			detail::addFillCircle(data, scaledCenter, scaledRadius, innerColor.packed(), outerColor.packed());
 		});
 	}
 
@@ -179,9 +276,12 @@ namespace orbis
 			return;
 		}
 
+		const Vec2 scaledCenter = impl->toPixels(center);
+		const float scaledRadius = radius * impl->scale;
+		const float scaledThickness = thickness * impl->scale;
 		impl->submit([&](DrawData& data)
 		{
-			detail::addStrokeCircle(data, center, radius, thickness, innerColor.packed(), outerColor.packed());
+			detail::addStrokeCircle(data, scaledCenter, scaledRadius, scaledThickness, innerColor.packed(), outerColor.packed());
 		});
 	}
 
@@ -190,15 +290,85 @@ namespace orbis
 		if (rect.width <= 0.0f || rect.height <= 0.0f || texture.id == 0)
 			return;
 
+		const Rect scaledRect = impl->toPixels(rect);
 		impl->submit([&](DrawData& data)
 		{
-			detail::addImage(data, rect, tint.packed());
+			detail::addImage(data, scaledRect, tint.packed());
 		}, texture.id);
+	}
+
+	void Context::text(Vec2 position, std::string_view text, const Font& font, Texture texture, Color color)
+	{
+		if (text.empty() || font.glyphs.empty() || texture.id == 0)
+			return;
+
+		const Vec2 origin = impl->toPixels(position);
+		const float scale = impl->scale;
+		const std::uint32_t packedColor = color.packed();
+		impl->submit([&](DrawData& data)
+		{
+			float x = origin.x;
+			float baseline = origin.y + font.ascent * scale;
+			for (std::size_t i = 0; i < text.size();)
+			{
+				const std::uint32_t codepoint = decodeUtf8(text, i);
+				if (codepoint == '\n')
+				{
+					x = origin.x;
+					baseline += font.lineHeight * scale;
+					continue;
+				}
+
+				const Glyph* glyph = findGlyph(font, codepoint);
+				if (!glyph)
+					continue;
+
+				if (glyph->size.x > 0.0f && glyph->size.y > 0.0f)
+				{
+					const Rect quad{
+						x + glyph->offset.x * scale,
+						baseline + glyph->offset.y * scale,
+						glyph->size.x * scale,
+						glyph->size.y * scale
+					};
+					detail::addTexturedQuad(data, quad, glyph->uv, packedColor);
+				}
+
+				x += glyph->advance * scale;
+			}
+		}, texture.id);
+	}
+
+	Vec2 Context::measureText(std::string_view text, const Font& font) const noexcept
+	{
+		if (text.empty())
+			return {};
+
+		float width = 0.0f;
+		float lineWidth = 0.0f;
+		float height = font.lineHeight;
+		for (std::size_t i = 0; i < text.size();)
+		{
+			const std::uint32_t codepoint = decodeUtf8(text, i);
+			if (codepoint == '\n')
+			{
+				width = std::max(width, lineWidth);
+				lineWidth = 0.0f;
+				height += font.lineHeight;
+				continue;
+			}
+
+			const Glyph* glyph = findGlyph(font, codepoint);
+			if (glyph)
+				lineWidth += glyph->advance;
+		}
+
+		return { std::max(width, lineWidth), height };
 	}
 
 	void Context::pushClipRect(Rect rect)
 	{
-		impl->clipStack.push_back(rect.intersect(impl->currentClip()));
+		impl->clipStack.push_back(impl->toPixels(rect).intersect(impl->currentClip()));
 	}
 
 	void Context::popClipRect()
@@ -225,6 +395,6 @@ namespace orbis
 
 	void Context::setScale(float value) noexcept
 	{
-		impl->scale = value;
+		impl->scale = value > 0.0f ? value : 1.0f;
 	}
 }

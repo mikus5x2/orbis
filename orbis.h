@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 namespace orbis
@@ -155,7 +156,7 @@ namespace orbis
 	};
 
 	Image loadImage(const char* path);
-	FontAtlas loadFontAtlas(const std::vector<FontSource>& sources);
+	FontAtlas loadFontAtlas(const std::vector<FontSource>& sources, float scale = 1.0f);
 
 	struct Theme
 	{
@@ -238,6 +239,9 @@ namespace orbis
 		void strokeCircle(Vec2 center, float radius, Color color, float thickness = 1.0f);
 		void strokeCircle(Vec2 center, float radius, Color innerColor, Color outerColor, float thickness = 1.0f);
 		void image(Rect rect, Texture texture, Color tint = { 1.0f, 1.0f, 1.0f, 1.0f });
+		void text(Vec2 position, std::string_view text, const Font& font, Texture texture,
+			Color color = { 1.0f, 1.0f, 1.0f, 1.0f });
+		Vec2 measureText(std::string_view text, const Font& font) const noexcept;
 		void pushClipRect(Rect rect);
 		void popClipRect();
 		void setDisplaySize(Vec2 size) noexcept;

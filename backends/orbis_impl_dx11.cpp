@@ -13,44 +13,6 @@ namespace orbis
 {
 	namespace
 	{
-		constexpr char kShaderSource[] = R"(
-cbuffer ProjectionBuffer : register(b0)
-{
-	float4x4 projection;
-};
-
-struct VSInput
-{
-	float2 position : POSITION;
-	float2 uv : TEXCOORD0;
-	float4 color : COLOR0;
-};
-
-struct PSInput
-{
-	float4 position : SV_POSITION;
-	float2 uv : TEXCOORD0;
-	float4 color : COLOR0;
-};
-
-PSInput vsMain(VSInput input)
-{
-	PSInput output;
-	output.position = mul(projection, float4(input.position, 0.0f, 1.0f));
-	output.uv = input.uv;
-	output.color = input.color;
-	return output;
-}
-
-Texture2D texture0 : register(t0);
-SamplerState sampler0 : register(s0);
-
-float4 psMain(PSInput input) : SV_TARGET
-{
-	return input.color * texture0.Sample(sampler0, input.uv);
-}
-)";
-
 		constexpr D3D11_INPUT_ELEMENT_DESC kInputElements[] =
 		{
 			{ "POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(Vertex, position), D3D11_INPUT_PER_VERTEX_DATA, 0 },
@@ -289,6 +251,44 @@ float4 psMain(PSInput input) : SV_TARGET
 		deviceContext->Unmap(constantBuffer.Get(), 0);
 		return true;
 	}
+
+	constexpr char kShaderSource[] = R"(
+			cbuffer ProjectionBuffer : register(b0)
+			{
+				float4x4 projection;
+			};
+
+			struct VSInput
+			{
+				float2 position : POSITION;
+				float2 uv : TEXCOORD0;
+				float4 color : COLOR0;
+			};
+
+			struct PSInput
+			{
+				float4 position : SV_POSITION;
+				float2 uv : TEXCOORD0;
+				float4 color : COLOR0;
+			};
+
+			PSInput vsMain(VSInput input)
+			{
+				PSInput output;
+				output.position = mul(projection, float4(input.position, 0.0f, 1.0f));
+				output.uv = input.uv;
+				output.color = input.color;
+				return output;
+			}
+
+			Texture2D texture0 : register(t0);
+			SamplerState sampler0 : register(s0);
+
+			float4 psMain(PSInput input) : SV_TARGET
+			{
+				return input.color * texture0.Sample(sampler0, input.uv);
+			}
+			)";
 
 	bool D3D11Backend::createDeviceObjects()
 	{

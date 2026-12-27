@@ -9,13 +9,6 @@ namespace orbis
 {
 	namespace
 	{
-		constexpr int kAsciiFirst = 32;
-		constexpr int kAsciiCount = 95;
-		constexpr int kOversample = 2;
-		constexpr int kPadding = 1;
-		constexpr int kMinAtlasSize = 256;
-		constexpr int kMaxAtlasSize = 4096;
-
 		struct FontBuild
 		{
 			std::vector<unsigned char> data;
@@ -42,7 +35,14 @@ namespace orbis
 			return data;
 		}
 
-		bool prepareFont(FontBuild& build, const FontSource& source)
+		constexpr int kAsciiFirst = 32;
+		constexpr int kAsciiCount = 95;
+		constexpr int kOversample = 2;
+		constexpr int kPadding = 1;
+		constexpr int kMinAtlasSize = 256;
+		constexpr int kMaxAtlasSize = 4096;
+
+		bool prepareFont(FontBuild& build, const FontSource& source, float scale)
 		{
 			if (!source.path || source.size <= 0.0f)
 				return false;
@@ -77,21 +77,21 @@ namespace orbis
 			int descent = 0;
 			int lineGap = 0;
 			stbtt_GetFontVMetrics(&info, &ascent, &descent, &lineGap);
-			const float scale = stbtt_ScaleForPixelHeight(&info, source.size);
+			const float fontScale = stbtt_ScaleForPixelHeight(&info, source.size * scale) / scale;
 
 			build.font.size = source.size;
-			build.font.ascent = static_cast<float>(ascent) * scale;
-			build.font.descent = static_cast<float>(descent) * scale;
-			build.font.lineGap = static_cast<float>(lineGap) * scale;
+			build.font.ascent = static_cast<float>(ascent) * fontScale;
+			build.font.descent = static_cast<float>(descent) * fontScale;
+			build.font.lineGap = static_cast<float>(lineGap) * fontScale;
 			build.font.lineHeight = build.font.ascent - build.font.descent + build.font.lineGap;
 			build.packed.resize(build.codepoints.size());
 			return true;
 		}
 	}
 
-	FontAtlas loadFontAtlas(const std::vector<FontSource>& sources)
+	FontAtlas loadFontAtlas(const std::vector<FontSource>& sources, float scale)
 	{
-		if (sources.empty())
+		if (sources.empty() || scale <= 0.0f)
 			return {};
 
 		std::vector<FontBuild> builds;
@@ -99,7 +99,7 @@ namespace orbis
 		for (const FontSource& source : sources)
 		{
 			FontBuild build;
-			if (!prepareFont(build, source))
+			if (!prepareFont(build, source, scale))
 				return {};
 			builds.push_back(std::move(build));
 		}
@@ -118,7 +118,7 @@ namespace orbis
 			for (FontBuild& build : builds)
 			{
 				stbtt_pack_range range{};
-				range.font_size = build.font.size;
+				range.font_size = build.font.size * scale;
 				range.array_of_unicode_codepoints = build.codepoints.data();
 				range.num_chars = static_cast<int>(build.codepoints.size());
 				range.chardata_for_range = build.packed.data();
@@ -153,6 +153,7 @@ namespace orbis
 		}
 
 		const float invSize = 1.0f / static_cast<float>(atlasSize);
+		const float invScale = 1.0f / scale;
 		atlas.fonts.reserve(builds.size());
 		for (FontBuild& build : builds)
 		{
@@ -170,9 +171,12 @@ namespace orbis
 					static_cast<float>(packedChar.x1 - packedChar.x0) * invSize,
 					static_cast<float>(packedChar.y1 - packedChar.y0) * invSize
 				};
-				glyph.offset = { packedChar.xoff, packedChar.yoff };
-				glyph.size = { packedChar.xoff2 - packedChar.xoff, packedChar.yoff2 - packedChar.yoff };
-				glyph.advance = packedChar.xadvance;
+				glyph.offset = { packedChar.xoff * invScale, packedChar.yoff * invScale };
+				glyph.size = {
+					(packedChar.xoff2 - packedChar.xoff) * invScale,
+					(packedChar.yoff2 - packedChar.yoff) * invScale
+				};
+				glyph.advance = packedChar.xadvance * invScale;
 				font.glyphs.push_back(glyph);
 			}
 		}
