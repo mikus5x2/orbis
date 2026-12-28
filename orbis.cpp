@@ -369,6 +369,11 @@ namespace orbis
 		std::vector<Align> alignmentStack;
 		std::unordered_map<Id, float> scrollOffsets;
 		std::unordered_map<Id, Rect> windowRects;
+		std::vector<Id> windowOrder;
+		std::unordered_map<Id, std::uint64_t> windowLastFrame;
+		Id focusedWindow = 0;
+		Id pressedWindow = 0;
+		std::uint64_t frameIndex = 0;
 		Vec2 windowDragOffset;
 		Vec2 windowResizeOffset;
 		bool wheelConsumed = false;
@@ -460,6 +465,26 @@ namespace orbis
 			return containerStack.back().scrollY;
 		}
 
+		int windowZ(Id windowId) const noexcept
+		{
+			const auto it = std::find(windowOrder.begin(), windowOrder.end(), windowId);
+			return it != windowOrder.end() ? static_cast<int>(it - windowOrder.begin()) : 0;
+		}
+
+		Id windowAt(Vec2 point) const noexcept
+		{
+			for (auto it = windowOrder.rbegin(); it != windowOrder.rend(); ++it)
+			{
+				const auto frameIt = windowLastFrame.find(*it);
+				if (frameIt == windowLastFrame.end() || frameIt->second != frameIndex)
+					continue;
+				const auto rectIt = windowRects.find(*it);
+				if (rectIt != windowRects.end() && rectIt->second.contains(point))
+					return *it;
+			}
+			return 0;
+		}
+
 		Vec2 toPixels(Vec2 value) const noexcept
 		{
 			return { value.x * scale, value.y * scale };
@@ -529,6 +554,27 @@ namespace orbis
 		impl->mouseButtonsReleased = impl->pendingMouseButtonsReleased;
 		impl->pendingMouseButtonsPressed = 0;
 		impl->pendingMouseButtonsReleased = 0;
+		impl->pressedWindow = 0;
+		if ((impl->mouseButtonsPressed & (mouseButtonMask(MouseButton::left) | mouseButtonMask(MouseButton::right))) != 0)
+		{
+			const Id window = impl->windowAt(impl->mousePosition);
+			impl->pressedWindow = window;
+			if (window == 0)
+			{
+				impl->focusedWindow = 0;
+			}
+			else
+			{
+				impl->focusedWindow = window;
+				auto it = std::find(impl->windowOrder.begin(), impl->windowOrder.end(), window);
+				if (it != impl->windowOrder.end() && it + 1 != impl->windowOrder.end())
+				{
+					impl->windowOrder.erase(it);
+					impl->windowOrder.push_back(window);
+				}
+			}
+		}
+		++impl->frameIndex;
 		impl->keysPressed = impl->pendingKeysPressed;
 		impl->keysReleased = impl->pendingKeysReleased;
 		impl->pendingKeysPressed.fill(0);
@@ -1251,7 +1297,7 @@ namespace orbis
 		if (impl->activeId == resizeId || gripHovered)
 			setMouseCursor(Cursor::resizeDiagonal);
 
-		if (impl->activeId == 0 && mouseButtonPressed(MouseButton::left))
+		if (impl->activeId == 0 && mouseButtonPressed(MouseButton::left) && impl->pressedWindow == windowId)
 		{
 			if (hitTest(titleBar))
 			{
@@ -1265,7 +1311,13 @@ namespace orbis
 			}
 		}
 
+		if (std::find(impl->windowOrder.begin(), impl->windowOrder.end(), windowId) == impl->windowOrder.end())
+			impl->windowOrder.push_back(windowId);
+		const int windowZ = impl->windowZ(windowId);
+		const Impl::SavedState savedState = impl->saveState();
+		pushZ(windowZ);
 		impl->windowRects[windowId] = rect;
+		impl->windowLastFrame[windowId] = impl->frameIndex;
 
 		fillRect(rect, theme.colors.window, theme.rounding.window);
 		fillRect({ rect.x, rect.y, rect.width, titleBarHeight }, theme.colors.child);
@@ -1296,7 +1348,7 @@ namespace orbis
 
 		impl->containerStack.push_back({
 			Impl::ContainerKind::window,
-			impl->saveState(),
+			savedState,
 			rect,
 			content,
 			windowId,
@@ -1344,7 +1396,19 @@ namespace orbis
 		impl->scrollOffsets[state.scrollId] = scrollY;
 		impl->containerStack.resize(index - 1);
 		impl->restoreState(state.saved);
+		pushZ(impl->windowZ(state.scrollId));
 		drawScrollIndicator(*this, state.contentRect, contentHeight, scrollY, maxScroll, impl->theme);
+		popZ();
+	}
+
+	bool Context::isWindowFocused() const noexcept
+	{
+		for (auto it = impl->containerStack.rbegin(); it != impl->containerStack.rend(); ++it)
+		{
+			if (it->kind == Impl::ContainerKind::window)
+				return it->scrollId == impl->focusedWindow;
+		}
+		return false;
 	}
 
 	bool Context::beginChild(std::string_view id, Vec2 size)

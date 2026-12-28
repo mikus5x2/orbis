@@ -465,6 +465,23 @@ int main()
 			ui.endWindow();
 		}
 
+		const char* stackTitles[] = { "a", "b", "c" };
+		const orbis::Rect stackRects[] = {
+			{ 380.0f, 470.0f, 200.0f, 130.0f },
+			{ 435.0f, 505.0f, 200.0f, 130.0f },
+			{ 490.0f, 540.0f, 200.0f, 130.0f }
+		};
+		for (int i = 0; i < 3; ++i)
+		{
+			if (ui.beginWindow(stackTitles[i], stackRects[i]))
+			{
+				ui.button(orbis::Vec2{ 100.0f, 30.0f }, "button");
+				ui.text(ui.cursorPosition(), ui.isWindowFocused() ? "focused" : "unfocused",
+					bodyFont, fontAtlasTexture, white);
+				ui.endWindow();
+			}
+		}
+
 		ui.pushLayer(orbis::Layer::foreground);
 		ui.fillRect({ 880.0f, 680.0f, 90.0f, 90.0f }, orbis::Color::hex(0xCC3333));
 		ui.popLayer();

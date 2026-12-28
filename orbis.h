@@ -360,6 +360,7 @@ namespace orbis
 		void dummy(Vec2 size) noexcept;
 		bool beginWindow(std::string_view title, Rect rect);
 		void endWindow();
+		bool isWindowFocused() const noexcept;
 		bool beginChild(std::string_view id, Vec2 size);
 		void endChild();
 		void beginGroup();
