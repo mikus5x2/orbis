@@ -338,6 +338,10 @@ namespace orbis
 		void dummy(Vec2 size) noexcept;
 		bool beginWindow(std::string_view title, Rect rect);
 		void endWindow();
+		bool beginChild(std::string_view id, Vec2 size);
+		void endChild();
+		void beginGroup();
+		void endGroup();
 		const DrawData& drawData() const noexcept;
 		float scale() const noexcept;
 		void setScale(float value) noexcept;
@@ -390,5 +394,6 @@ namespace orbis
 	private:
 		struct Impl;
 		std::unique_ptr<Impl> impl;
+		void finishVerticalLayout();
 	};
 }

@@ -175,10 +175,12 @@ namespace orbis
 			float lineHeight = 0.0f;
 			bool paddingLayout = false;
 			bool windowLayout = false;
+			bool childLayout = false;
+			bool groupLayout = false;
 			bool hasItem = false;
 		};
 
-		struct WindowState
+		struct SavedState
 		{
 			Vec2 cursorPosition;
 			Rect contentRegion;
@@ -188,8 +190,23 @@ namespace orbis
 			std::size_t clipStackSize = 0;
 		};
 
+		enum class ContainerKind : std::uint8_t
+		{
+			window,
+			child
+		};
+
+		struct ContainerState
+		{
+			ContainerKind kind = ContainerKind::window;
+			SavedState saved;
+			Vec2 origin;
+			Vec2 size;
+		};
+
 		LayoutState makeLayout(LayoutDirection direction, Vec2 origin, Vec2 padding = {},
-			Rect contentRegion = {}, bool paddingLayout = false, bool windowLayout = false) const noexcept
+			Rect contentRegion = {}, bool paddingLayout = false, bool windowLayout = false,
+			bool childLayout = false, bool groupLayout = false) const noexcept
 		{
 			LayoutState layout;
 			layout.direction = direction;
@@ -199,7 +216,31 @@ namespace orbis
 			layout.lineTop = origin.y;
 			layout.paddingLayout = paddingLayout;
 			layout.windowLayout = windowLayout;
+			layout.childLayout = childLayout;
+			layout.groupLayout = groupLayout;
 			return layout;
+		}
+
+		SavedState saveState() const noexcept
+		{
+			return {
+				cursorPosition,
+				contentRegion,
+				padding,
+				layoutStack.size(),
+				idStack.size(),
+				clipStack.size()
+			};
+		}
+
+		void restoreState(const SavedState& state) noexcept
+		{
+			cursorPosition = state.cursorPosition;
+			contentRegion = state.contentRegion;
+			padding = state.padding;
+			layoutStack.resize(state.layoutStackSize);
+			idStack.resize(state.idStackSize);
+			clipStack.resize(state.clipStackSize);
 		}
 
 		Font font;
@@ -211,7 +252,7 @@ namespace orbis
 		Vec2 padding;
 		Vec2 itemSpacing = Theme{}.spacing.itemSpacing;
 		std::vector<LayoutState> layoutStack;
-		std::vector<WindowState> windowStack;
+		std::vector<ContainerState> containerStack;
 		Vec2 mousePosition;
 		std::uint8_t mouseButtons = 0;
 		std::uint8_t mouseButtonsPressed = 0;
@@ -330,7 +371,7 @@ namespace orbis
 			impl->displaySize.y / impl->scale
 		};
 		impl->padding = {};
-		impl->windowStack.clear();
+		impl->containerStack.clear();
 		impl->layoutStack.clear();
 		impl->layoutStack.push_back(impl->makeLayout(
 			Impl::LayoutDirection::vertical,
@@ -761,7 +802,7 @@ namespace orbis
 			return;
 
 		const Impl::LayoutState state = impl->layoutStack.back();
-		if (!state.paddingLayout || state.windowLayout)
+		if (!state.paddingLayout || state.windowLayout || state.childLayout || state.groupLayout)
 			return;
 
 		impl->layoutStack.pop_back();
@@ -829,19 +870,26 @@ namespace orbis
 		impl->layoutStack.push_back(impl->makeLayout(Impl::LayoutDirection::vertical, impl->cursorPosition));
 	}
 
+	void Context::finishVerticalLayout()
+	{
+		const Impl::LayoutState state = impl->layoutStack.back();
+		impl->layoutStack.pop_back();
+		impl->cursorPosition = state.origin;
+		if (state.extent.x > 0.0f || state.extent.y > 0.0f)
+			advanceCursor(state.extent);
+	}
+
 	void Context::endVertical()
 	{
 		if (impl->layoutStack.size() <= 1)
 			return;
 
 		const Impl::LayoutState state = impl->layoutStack.back();
-		if (state.paddingLayout || state.windowLayout || state.direction != Impl::LayoutDirection::vertical)
+		if (state.paddingLayout || state.windowLayout || state.childLayout || state.groupLayout ||
+			state.direction != Impl::LayoutDirection::vertical)
 			return;
 
-		impl->layoutStack.pop_back();
-		impl->cursorPosition = state.origin;
-		if (state.extent.x > 0.0f || state.extent.y > 0.0f)
-			advanceCursor(state.extent);
+		finishVerticalLayout();
 	}
 
 	void Context::beginHorizontal()
@@ -855,7 +903,8 @@ namespace orbis
 			return;
 
 		const Impl::LayoutState state = impl->layoutStack.back();
-		if (state.paddingLayout || state.windowLayout || state.direction != Impl::LayoutDirection::horizontal)
+		if (state.paddingLayout || state.windowLayout || state.childLayout || state.groupLayout ||
+			state.direction != Impl::LayoutDirection::horizontal)
 			return;
 
 		impl->layoutStack.pop_back();
@@ -925,13 +974,11 @@ namespace orbis
 			std::max(0.0f, rect.height - titleBarHeight - theme.spacing.windowPadding.y * 2.0f)
 		};
 
-		impl->windowStack.push_back({
-			impl->cursorPosition,
-			impl->contentRegion,
-			impl->padding,
-			impl->layoutStack.size(),
-			impl->idStack.size(),
-			impl->clipStack.size()
+		impl->containerStack.push_back({
+			Impl::ContainerKind::window,
+			impl->saveState(),
+			{},
+			{}
 		});
 		impl->contentRegion = content;
 		impl->padding = {};
@@ -950,17 +997,98 @@ namespace orbis
 
 	void Context::endWindow()
 	{
-		if (impl->windowStack.empty())
+		std::size_t index = impl->containerStack.size();
+		while (index > 0 && impl->containerStack[index - 1].kind != Impl::ContainerKind::window)
+			--index;
+		if (index == 0)
 			return;
 
-		const Impl::WindowState state = impl->windowStack.back();
-		impl->windowStack.pop_back();
-		impl->cursorPosition = state.cursorPosition;
-		impl->contentRegion = state.contentRegion;
-		impl->padding = state.padding;
-		impl->layoutStack.resize(state.layoutStackSize);
-		impl->idStack.resize(state.idStackSize);
-		impl->clipStack.resize(state.clipStackSize);
+		const Impl::ContainerState state = impl->containerStack[index - 1];
+		impl->containerStack.resize(index - 1);
+		impl->restoreState(state.saved);
+	}
+
+	bool Context::beginChild(std::string_view id, Vec2 size)
+	{
+		const Vec2 origin = impl->cursorPosition;
+		Vec2 finalSize = size;
+		const Vec2 available = contentRegionAvail();
+		if (finalSize.x <= 0.0f)
+			finalSize.x = available.x;
+		if (finalSize.y <= 0.0f)
+			finalSize.y = available.y;
+		if (finalSize.x <= 0.0f || finalSize.y <= 0.0f)
+			return false;
+
+		const Theme& theme = impl->theme;
+		const Rect rect{ origin.x, origin.y, finalSize.x, finalSize.y };
+		fillRect(rect, theme.colors.child, theme.rounding.child);
+		strokeRect(rect, theme.colors.border, 1.0f);
+
+		const Rect content{
+			rect.x + theme.spacing.windowPadding.x,
+			rect.y + theme.spacing.windowPadding.y,
+			std::max(0.0f, rect.width - theme.spacing.windowPadding.x * 2.0f),
+			std::max(0.0f, rect.height - theme.spacing.windowPadding.y * 2.0f)
+		};
+
+		impl->containerStack.push_back({
+			Impl::ContainerKind::child,
+			impl->saveState(),
+			origin,
+			finalSize
+		});
+		impl->contentRegion = content;
+		impl->padding = {};
+		impl->cursorPosition = { content.x, content.y };
+		pushClipRect(content);
+		pushId(id);
+		impl->layoutStack.push_back(impl->makeLayout(
+			Impl::LayoutDirection::vertical,
+			{ content.x, content.y },
+			{},
+			content,
+			false,
+			false,
+			true));
+		return true;
+	}
+
+	void Context::endChild()
+	{
+		if (impl->containerStack.empty() ||
+			impl->containerStack.back().kind != Impl::ContainerKind::child)
+			return;
+
+		const Impl::ContainerState state = impl->containerStack.back();
+		impl->containerStack.pop_back();
+		impl->restoreState(state.saved);
+		advanceCursor(state.size);
+	}
+
+	void Context::beginGroup()
+	{
+		impl->layoutStack.push_back(impl->makeLayout(
+			Impl::LayoutDirection::vertical,
+			impl->cursorPosition,
+			{},
+			{},
+			false,
+			false,
+			false,
+			true));
+	}
+
+	void Context::endGroup()
+	{
+		if (impl->layoutStack.size() <= 1)
+			return;
+
+		const Impl::LayoutState state = impl->layoutStack.back();
+		if (!state.groupLayout || state.direction != Impl::LayoutDirection::vertical)
+			return;
+
+		finishVerticalLayout();
 	}
 
 	const DrawData& Context::drawData() const noexcept

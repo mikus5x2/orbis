@@ -413,9 +413,22 @@ int main()
 
 		if (ui.beginWindow("home", { 1000.0f, 100.0f, 320.0f, 300.0f }))
 		{
-			ui.button(orbis::Vec2{ 100.0f, 30.0f }, "a");
+			if (ui.beginChild("left", orbis::Vec2{ 140.0f, 120.0f }))
+			{
+				ui.button(orbis::Vec2{ 100.0f, 30.0f }, "reset");
+				ui.endChild();
+			}
 			ui.sameLine();
+			if (ui.beginChild("right", orbis::Vec2{ 0.0f, 120.0f }))
+			{
+				ui.button(orbis::Vec2{ 100.0f, 30.0f }, "reset");
+				ui.endChild();
+			}
+			ui.beginGroup();
+			ui.button(orbis::Vec2{ 100.0f, 30.0f }, "a");
 			ui.button(orbis::Vec2{ 100.0f, 30.0f }, "b");
+			ui.endGroup();
+			ui.sameLine();
 			ui.button(orbis::Vec2{ 100.0f, 30.0f }, "c");
 			ui.endWindow();
 		}
