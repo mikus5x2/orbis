@@ -411,25 +411,34 @@ int main()
 		if (ui.button({ 680.0f, 480.0f, 140.0f, 36.0f }, "toggle", bodyFont, fontAtlasTexture, theme))
 			toggled = !toggled;
 
-		if (ui.beginWindow("home", { 1000.0f, 100.0f, 320.0f, 300.0f }))
+		if (ui.beginWindow("Home", { 1000.0f, 100.0f, 320.0f, 300.0f }))
 		{
-			if (ui.beginChild("left", orbis::Vec2{ 140.0f, 120.0f }))
+			if (ui.beginChild("Left", orbis::Vec2{ 140.0f, 120.0f }))
 			{
-				ui.button(orbis::Vec2{ 100.0f, 30.0f }, "reset");
+				ui.button(orbis::Vec2{ 100.0f, 30.0f }, "Button 1");
+				ui.button(orbis::Vec2{ 100.0f, 30.0f }, "Button 2");
+				ui.button(orbis::Vec2{ 100.0f, 30.0f }, "Button 3");
+				ui.button(orbis::Vec2{ 100.0f, 30.0f }, "Button 4");
+				ui.button(orbis::Vec2{ 100.0f, 30.0f }, "Button 5");
+				ui.button(orbis::Vec2{ 100.0f, 30.0f }, "Button 6");
+				ui.button(orbis::Vec2{ 100.0f, 30.0f }, "Button 7");
+				ui.button(orbis::Vec2{ 100.0f, 30.0f }, "Button 8");
+				ui.button(orbis::Vec2{ 100.0f, 30.0f }, "Button 9");
+				ui.button(orbis::Vec2{ 100.0f, 30.0f }, "Button 10");
 				ui.endChild();
 			}
 			ui.sameLine();
-			if (ui.beginChild("right", orbis::Vec2{ 0.0f, 120.0f }))
+			if (ui.beginChild("Right", orbis::Vec2{ 0.0f, 120.0f }))
 			{
-				ui.button(orbis::Vec2{ 100.0f, 30.0f }, "reset");
+				ui.button(orbis::Vec2{ 100.0f, 30.0f }, "Reset");
 				ui.endChild();
 			}
 			ui.beginGroup();
-			ui.button(orbis::Vec2{ 100.0f, 30.0f }, "a");
-			ui.button(orbis::Vec2{ 100.0f, 30.0f }, "b");
+			ui.button(orbis::Vec2{ 100.0f, 30.0f }, "A");
+			ui.button(orbis::Vec2{ 100.0f, 30.0f }, "B");
 			ui.endGroup();
 			ui.sameLine();
-			ui.button(orbis::Vec2{ 100.0f, 30.0f }, "c");
+			ui.button(orbis::Vec2{ 100.0f, 30.0f }, "C");
 			ui.endWindow();
 		}
 

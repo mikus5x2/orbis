@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <string>
+#include <unordered_map>
 
 namespace orbis
 {
@@ -149,6 +150,24 @@ namespace orbis
 		}
 	}
 
+	namespace
+	{
+		void drawScrollIndicator(Context& context, const Rect& contentRect, float contentHeight,
+			float scrollY, float maxScroll, const Theme& theme)
+		{
+			if (maxScroll <= 0.0f || contentHeight <= 0.0f)
+				return;
+
+			const float barWidth = 4.0f;
+			const float viewHeight = contentRect.height;
+			const float barHeight = std::max(barWidth, viewHeight * viewHeight / contentHeight);
+			const float barX = contentRect.right() + (theme.spacing.windowPadding.x - barWidth) * 0.5f;
+			const float track = std::max(0.0f, viewHeight - barHeight);
+			const float barY = contentRect.y + track * (scrollY / maxScroll);
+			context.fillRect({ barX, barY, barWidth, barHeight }, theme.colors.accent);
+		}
+	}
+
 	struct Context::Impl
 	{
 		DrawData data;
@@ -200,8 +219,11 @@ namespace orbis
 		{
 			ContainerKind kind = ContainerKind::window;
 			SavedState saved;
-			Vec2 origin;
-			Vec2 size;
+			Rect rect;
+			Rect contentRect;
+			Id scrollId = 0;
+			float scrollY = 0.0f;
+			bool hovered = false;
 		};
 
 		LayoutState makeLayout(LayoutDirection direction, Vec2 origin, Vec2 padding = {},
@@ -253,6 +275,8 @@ namespace orbis
 		Vec2 itemSpacing = Theme{}.spacing.itemSpacing;
 		std::vector<LayoutState> layoutStack;
 		std::vector<ContainerState> containerStack;
+		std::unordered_map<Id, float> scrollOffsets;
+		bool wheelConsumed = false;
 		Vec2 mousePosition;
 		std::uint8_t mouseButtons = 0;
 		std::uint8_t mouseButtonsPressed = 0;
@@ -290,6 +314,19 @@ namespace orbis
 			if (!clipStack.empty())
 				return clipStack.back();
 			return { 0.0f, 0.0f, displaySize.x, displaySize.y };
+		}
+
+		float scrollYFor(Id id) const noexcept
+		{
+			const auto it = scrollOffsets.find(id);
+			return it != scrollOffsets.end() ? it->second : 0.0f;
+		}
+
+		float activeScrollY() const noexcept
+		{
+			if (containerStack.empty())
+				return 0.0f;
+			return containerStack.back().scrollY;
 		}
 
 		Vec2 toPixels(Vec2 value) const noexcept
@@ -371,6 +408,7 @@ namespace orbis
 			impl->displaySize.y / impl->scale
 		};
 		impl->padding = {};
+		impl->wheelConsumed = false;
 		impl->containerStack.clear();
 		impl->layoutStack.clear();
 		impl->layoutStack.push_back(impl->makeLayout(
@@ -774,7 +812,7 @@ namespace orbis
 		const Rect& region = impl->contentRegion;
 		return {
 			std::max(0.0f, region.right() - std::max(impl->cursorPosition.x, region.x)),
-			std::max(0.0f, region.bottom() - std::max(impl->cursorPosition.y, region.y))
+			std::max(0.0f, region.bottom() - std::max(impl->cursorPosition.y + impl->activeScrollY(), region.y))
 		};
 	}
 
@@ -958,13 +996,14 @@ namespace orbis
 		const float titleBarHeight = font.lineHeight + theme.spacing.framePadding.y * 2.0f;
 		fillRect(rect, theme.colors.window, theme.rounding.window);
 		fillRect({ rect.x, rect.y, rect.width, titleBarHeight }, theme.colors.child);
-		strokeRect(rect, theme.colors.border, 1.0f);
+		strokeRect(rect, theme.colors.border, 1.0f, theme.rounding.window);
 		text({
 			rect.x + theme.spacing.framePadding.x,
 			rect.y + theme.spacing.framePadding.y
 		}, title, font, impl->texture, theme.colors.text);
 
-		if (hitTest(rect))
+		const bool hovered = hitTest(rect);
+		if (hovered)
 			setWantCaptureMouse(true);
 
 		const Rect content{
@@ -973,21 +1012,27 @@ namespace orbis
 			std::max(0.0f, rect.width - theme.spacing.windowPadding.x * 2.0f),
 			std::max(0.0f, rect.height - titleBarHeight - theme.spacing.windowPadding.y * 2.0f)
 		};
+		const Id scrollId = id(title);
+		const float scrollY = std::max(0.0f, impl->scrollYFor(scrollId));
+		const Vec2 contentOrigin{ content.x, content.y - scrollY };
 
 		impl->containerStack.push_back({
 			Impl::ContainerKind::window,
 			impl->saveState(),
-			{},
-			{}
+			rect,
+			content,
+			scrollId,
+			scrollY,
+			hovered
 		});
 		impl->contentRegion = content;
 		impl->padding = {};
-		impl->cursorPosition = { content.x, content.y };
+		impl->cursorPosition = contentOrigin;
 		pushClipRect(content);
 		pushId(title);
 		impl->layoutStack.push_back(impl->makeLayout(
 			Impl::LayoutDirection::vertical,
-			{ content.x, content.y },
+			contentOrigin,
 			{},
 			content,
 			false,
@@ -1004,8 +1049,24 @@ namespace orbis
 			return;
 
 		const Impl::ContainerState state = impl->containerStack[index - 1];
+		const std::size_t rootIndex = state.saved.layoutStackSize;
+		const float contentHeight = rootIndex < impl->layoutStack.size()
+			? impl->layoutStack[rootIndex].extent.y
+			: 0.0f;
+		const float maxScroll = std::max(0.0f, contentHeight - state.contentRect.height);
+		float scrollY = std::clamp(state.scrollY, 0.0f, maxScroll);
+		if (impl->mouseWheelDelta != 0.0f && state.hovered && maxScroll > 0.0f && !impl->wheelConsumed)
+		{
+			scrollY = std::clamp(
+				scrollY - impl->mouseWheelDelta * 3.0f * impl->font.lineHeight,
+				0.0f,
+				maxScroll);
+			impl->wheelConsumed = true;
+		}
+		impl->scrollOffsets[state.scrollId] = scrollY;
 		impl->containerStack.resize(index - 1);
 		impl->restoreState(state.saved);
+		drawScrollIndicator(*this, state.contentRect, contentHeight, scrollY, maxScroll, impl->theme);
 	}
 
 	bool Context::beginChild(std::string_view id, Vec2 size)
@@ -1023,7 +1084,8 @@ namespace orbis
 		const Theme& theme = impl->theme;
 		const Rect rect{ origin.x, origin.y, finalSize.x, finalSize.y };
 		fillRect(rect, theme.colors.child, theme.rounding.child);
-		strokeRect(rect, theme.colors.border, 1.0f);
+		strokeRect(rect, theme.colors.border, 1.0f, theme.rounding.child);
+		const bool hovered = hitTest(rect);
 
 		const Rect content{
 			rect.x + theme.spacing.windowPadding.x,
@@ -1031,21 +1093,27 @@ namespace orbis
 			std::max(0.0f, rect.width - theme.spacing.windowPadding.x * 2.0f),
 			std::max(0.0f, rect.height - theme.spacing.windowPadding.y * 2.0f)
 		};
+		const Id scrollId = this->id(id);
+		const float scrollY = std::max(0.0f, impl->scrollYFor(scrollId));
+		const Vec2 contentOrigin{ content.x, content.y - scrollY };
 
 		impl->containerStack.push_back({
 			Impl::ContainerKind::child,
 			impl->saveState(),
-			origin,
-			finalSize
+			rect,
+			content,
+			scrollId,
+			scrollY,
+			hovered
 		});
 		impl->contentRegion = content;
 		impl->padding = {};
-		impl->cursorPosition = { content.x, content.y };
+		impl->cursorPosition = contentOrigin;
 		pushClipRect(content);
 		pushId(id);
 		impl->layoutStack.push_back(impl->makeLayout(
 			Impl::LayoutDirection::vertical,
-			{ content.x, content.y },
+			contentOrigin,
 			{},
 			content,
 			false,
@@ -1061,9 +1129,25 @@ namespace orbis
 			return;
 
 		const Impl::ContainerState state = impl->containerStack.back();
+		const std::size_t rootIndex = state.saved.layoutStackSize;
+		const float contentHeight = rootIndex < impl->layoutStack.size()
+			? impl->layoutStack[rootIndex].extent.y
+			: 0.0f;
+		const float maxScroll = std::max(0.0f, contentHeight - state.contentRect.height);
+		float scrollY = std::clamp(state.scrollY, 0.0f, maxScroll);
+		if (impl->mouseWheelDelta != 0.0f && state.hovered && maxScroll > 0.0f && !impl->wheelConsumed)
+		{
+			scrollY = std::clamp(
+				scrollY - impl->mouseWheelDelta * 3.0f * impl->font.lineHeight,
+				0.0f,
+				maxScroll);
+			impl->wheelConsumed = true;
+		}
+		impl->scrollOffsets[state.scrollId] = scrollY;
 		impl->containerStack.pop_back();
 		impl->restoreState(state.saved);
-		advanceCursor(state.size);
+		advanceCursor({ state.rect.width, state.rect.height });
+		drawScrollIndicator(*this, state.contentRect, contentHeight, scrollY, maxScroll, impl->theme);
 	}
 
 	void Context::beginGroup()
