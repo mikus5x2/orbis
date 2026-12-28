@@ -252,6 +252,7 @@ int main()
 		return 1;
 
 	ui.setAtlas(fontAtlasTexture, fontAtlas.whiteUv);
+	ui.setFont(fontAtlas.fonts[0], fontAtlasTexture);
 
 	std::string iconText;
 	for (std::uint32_t codepoint : iconCodepoints)
@@ -287,6 +288,7 @@ int main()
 		},
 		.rounding = { .frame = 6.0f }
 	};
+	ui.setTheme(theme);
 
 	int exitCode = 0;
 	bool running = true;
@@ -330,6 +332,7 @@ int main()
 			fontAtlasTexture = newTexture;
 			atlasScale = ui.scale();
 			ui.setAtlas(fontAtlasTexture, fontAtlas.whiteUv);
+			ui.setFont(fontAtlas.fonts[0], fontAtlasTexture);
 		}
 
 		const orbis::Vec2 mouse = ui.mousePosition();
@@ -408,24 +411,14 @@ int main()
 		if (ui.button({ 680.0f, 480.0f, 140.0f, 36.0f }, "toggle", bodyFont, fontAtlasTexture, theme))
 			toggled = !toggled;
 
-		ui.setContentRegion({ 1000.0f, 100.0f, 350.0f, 300.0f });
-		ui.setItemSpacing({ 8.0f, 6.0f });
-		auto layoutButton = [&](const char* label, orbis::Vec2 size)
+		if (ui.beginWindow("home", { 1000.0f, 100.0f, 320.0f, 300.0f }))
 		{
-			ui.button(size, label, bodyFont, fontAtlasTexture, theme);
-		};
-		layoutButton("A", { 100.0f, 30.0f });
-		ui.sameLine();
-		layoutButton("B", { 100.0f, 50.0f });
-		ui.sameLine();
-		layoutButton("C", { 100.0f, 30.0f });
-		layoutButton("D", { 100.0f, 30.0f });
-		ui.spacing();
-		layoutButton("E", { 100.0f, 30.0f });
-		ui.dummy({ 0.0f, 20.0f });
-		layoutButton("F", { 100.0f, 30.0f });
-		ui.sameLine(20.0f);
-		layoutButton("G", { 100.0f, 30.0f });
+			ui.button(orbis::Vec2{ 100.0f, 30.0f }, "a");
+			ui.sameLine();
+			ui.button(orbis::Vec2{ 100.0f, 30.0f }, "b");
+			ui.button(orbis::Vec2{ 100.0f, 30.0f }, "c");
+			ui.endWindow();
+		}
 
 		ui.render();
 

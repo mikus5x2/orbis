@@ -174,11 +174,22 @@ namespace orbis
 			float lineTop = 0.0f;
 			float lineHeight = 0.0f;
 			bool paddingLayout = false;
+			bool windowLayout = false;
 			bool hasItem = false;
 		};
 
+		struct WindowState
+		{
+			Vec2 cursorPosition;
+			Rect contentRegion;
+			Vec2 padding;
+			std::size_t layoutStackSize = 0;
+			std::size_t idStackSize = 0;
+			std::size_t clipStackSize = 0;
+		};
+
 		LayoutState makeLayout(LayoutDirection direction, Vec2 origin, Vec2 padding = {},
-			Rect contentRegion = {}, bool paddingLayout = false) const noexcept
+			Rect contentRegion = {}, bool paddingLayout = false, bool windowLayout = false) const noexcept
 		{
 			LayoutState layout;
 			layout.direction = direction;
@@ -187,14 +198,20 @@ namespace orbis
 			layout.contentRegion = contentRegion;
 			layout.lineTop = origin.y;
 			layout.paddingLayout = paddingLayout;
+			layout.windowLayout = windowLayout;
 			return layout;
 		}
 
+		Font font;
+		Texture texture;
+		bool hasFont = false;
+		Theme theme;
 		Vec2 cursorPosition;
 		Rect contentRegion;
 		Vec2 padding;
 		Vec2 itemSpacing = Theme{}.spacing.itemSpacing;
 		std::vector<LayoutState> layoutStack;
+		std::vector<WindowState> windowStack;
 		Vec2 mousePosition;
 		std::uint8_t mouseButtons = 0;
 		std::uint8_t mouseButtonsPressed = 0;
@@ -313,6 +330,7 @@ namespace orbis
 			impl->displaySize.y / impl->scale
 		};
 		impl->padding = {};
+		impl->windowStack.clear();
 		impl->layoutStack.clear();
 		impl->layoutStack.push_back(impl->makeLayout(
 			Impl::LayoutDirection::vertical,
@@ -522,6 +540,19 @@ namespace orbis
 		impl->whiteUv = whiteUv;
 	}
 
+	void Context::setFont(const Font& font, Texture texture)
+	{
+		impl->font = font;
+		impl->texture = texture;
+		impl->hasFont = true;
+	}
+
+	void Context::setTheme(const Theme& theme)
+	{
+		impl->theme = theme;
+		impl->itemSpacing = theme.spacing.itemSpacing;
+	}
+
 	void Context::text(Vec2 position, std::string_view text, const Font& font, Texture texture, Color color)
 	{
 		if (text.empty() || font.glyphs.empty() || texture.id == 0)
@@ -611,6 +642,11 @@ namespace orbis
 		const bool clicked = button({ position.x, position.y, size.x, size.y }, label, font, texture, theme);
 		advanceCursor(size);
 		return clicked;
+	}
+
+	bool Context::button(Vec2 size, std::string_view label)
+	{
+		return button(size, label, impl->font, impl->texture, impl->theme);
 	}
 
 	Vec2 Context::measureText(std::string_view text, const Font& font) const noexcept
@@ -725,7 +761,7 @@ namespace orbis
 			return;
 
 		const Impl::LayoutState state = impl->layoutStack.back();
-		if (!state.paddingLayout)
+		if (!state.paddingLayout || state.windowLayout)
 			return;
 
 		impl->layoutStack.pop_back();
@@ -799,7 +835,7 @@ namespace orbis
 			return;
 
 		const Impl::LayoutState state = impl->layoutStack.back();
-		if (state.paddingLayout || state.direction != Impl::LayoutDirection::vertical)
+		if (state.paddingLayout || state.windowLayout || state.direction != Impl::LayoutDirection::vertical)
 			return;
 
 		impl->layoutStack.pop_back();
@@ -819,7 +855,7 @@ namespace orbis
 			return;
 
 		const Impl::LayoutState state = impl->layoutStack.back();
-		if (state.paddingLayout || state.direction != Impl::LayoutDirection::horizontal)
+		if (state.paddingLayout || state.windowLayout || state.direction != Impl::LayoutDirection::horizontal)
 			return;
 
 		impl->layoutStack.pop_back();
@@ -861,6 +897,70 @@ namespace orbis
 	void Context::dummy(Vec2 size) noexcept
 	{
 		advanceCursor(size);
+	}
+
+	bool Context::beginWindow(std::string_view title, Rect rect)
+	{
+		if (!impl->hasFont || rect.width <= 0.0f || rect.height <= 0.0f)
+			return false;
+
+		const Font& font = impl->font;
+		const Theme& theme = impl->theme;
+		const float titleBarHeight = font.lineHeight + theme.spacing.framePadding.y * 2.0f;
+		fillRect(rect, theme.colors.window, theme.rounding.window);
+		fillRect({ rect.x, rect.y, rect.width, titleBarHeight }, theme.colors.child);
+		strokeRect(rect, theme.colors.border, 1.0f);
+		text({
+			rect.x + theme.spacing.framePadding.x,
+			rect.y + theme.spacing.framePadding.y
+		}, title, font, impl->texture, theme.colors.text);
+
+		if (hitTest(rect))
+			setWantCaptureMouse(true);
+
+		const Rect content{
+			rect.x + theme.spacing.windowPadding.x,
+			rect.y + titleBarHeight + theme.spacing.windowPadding.y,
+			std::max(0.0f, rect.width - theme.spacing.windowPadding.x * 2.0f),
+			std::max(0.0f, rect.height - titleBarHeight - theme.spacing.windowPadding.y * 2.0f)
+		};
+
+		impl->windowStack.push_back({
+			impl->cursorPosition,
+			impl->contentRegion,
+			impl->padding,
+			impl->layoutStack.size(),
+			impl->idStack.size(),
+			impl->clipStack.size()
+		});
+		impl->contentRegion = content;
+		impl->padding = {};
+		impl->cursorPosition = { content.x, content.y };
+		pushClipRect(content);
+		pushId(title);
+		impl->layoutStack.push_back(impl->makeLayout(
+			Impl::LayoutDirection::vertical,
+			{ content.x, content.y },
+			{},
+			content,
+			false,
+			true));
+		return true;
+	}
+
+	void Context::endWindow()
+	{
+		if (impl->windowStack.empty())
+			return;
+
+		const Impl::WindowState state = impl->windowStack.back();
+		impl->windowStack.pop_back();
+		impl->cursorPosition = state.cursorPosition;
+		impl->contentRegion = state.contentRegion;
+		impl->padding = state.padding;
+		impl->layoutStack.resize(state.layoutStackSize);
+		impl->idStack.resize(state.idStackSize);
+		impl->clipStack.resize(state.clipStackSize);
 	}
 
 	const DrawData& Context::drawData() const noexcept

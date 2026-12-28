@@ -310,8 +310,11 @@ namespace orbis
 			Color color = { 1.0f, 1.0f, 1.0f, 1.0f });
 		bool button(Rect rect, std::string_view label, const Font& font, Texture texture, const Theme& theme);
 		bool button(Vec2 size, std::string_view label, const Font& font, Texture texture, const Theme& theme);
+		bool button(Vec2 size, std::string_view label);
 		Vec2 measureText(std::string_view text, const Font& font) const noexcept;
 		void setAtlas(Texture texture, Vec2 whiteUv);
+		void setFont(const Font& font, Texture texture);
+		void setTheme(const Theme& theme);
 		void pushClipRect(Rect rect);
 		void popClipRect();
 		void setDisplaySize(Vec2 size) noexcept;
@@ -333,6 +336,8 @@ namespace orbis
 		void sameLine(float spacing = -1.0f) noexcept;
 		void spacing() noexcept;
 		void dummy(Vec2 size) noexcept;
+		bool beginWindow(std::string_view title, Rect rect);
+		void endWindow();
 		const DrawData& drawData() const noexcept;
 		float scale() const noexcept;
 		void setScale(float value) noexcept;
