@@ -152,6 +152,15 @@ namespace orbis
 		return static_cast<KeyMods>(static_cast<std::uint8_t>(a) & static_cast<std::uint8_t>(b));
 	}
 
+	enum class Layer : std::uint8_t
+	{
+		background,
+		window,
+		popup,
+		overlay,
+		foreground
+	};
+
 	enum class Align : std::uint8_t
 	{
 		left,
@@ -323,6 +332,8 @@ namespace orbis
 		void setAtlas(Texture texture, Vec2 whiteUv);
 		void setFont(const Font& font, Texture texture);
 		void setTheme(const Theme& theme);
+		void pushLayer(Layer layer);
+		void popLayer();
 		void pushClipRect(Rect rect);
 		void popClipRect();
 		void setDisplaySize(Vec2 size) noexcept;

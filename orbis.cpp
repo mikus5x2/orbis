@@ -202,6 +202,14 @@ namespace orbis
 			bool hasItem = false;
 		};
 
+		static constexpr std::size_t kLayerCount = 5;
+
+		struct LayerState
+		{
+			std::vector<Index> indices;
+			std::vector<DrawCommand> commands;
+		};
+
 		struct SavedState
 		{
 			Vec2 cursorPosition;
@@ -284,7 +292,7 @@ namespace orbis
 				padding,
 				layoutStack.size(),
 				idStack.size(),
-				clipStack.size()
+				currentClipStack().size()
 			};
 		}
 
@@ -295,7 +303,7 @@ namespace orbis
 			padding = state.padding;
 			layoutStack.resize(state.layoutStackSize);
 			idStack.resize(state.idStackSize);
-			clipStack.resize(state.clipStackSize);
+			currentClipStack().resize(state.clipStackSize);
 		}
 
 		Font font;
@@ -339,17 +347,35 @@ namespace orbis
 		Id focusedId = 0;
 		bool activeIdSeen = false;
 		std::vector<Id> idStack;
-		std::vector<Rect> clipStack;
+		std::array<LayerState, kLayerCount> layers;
+		std::vector<Layer> layerStack;
+		std::vector<std::vector<Rect>> clipStacks = std::vector<std::vector<Rect>>(1);
 
 		Id currentId() const noexcept
 		{
 			return idStack.empty() ? kIdSeed : idStack.back();
 		}
 
+		Layer activeLayer() const noexcept
+		{
+			return layerStack.empty() ? Layer::window : layerStack.back();
+		}
+
+		std::vector<Rect>& currentClipStack() noexcept
+		{
+			return clipStacks[layerStack.size()];
+		}
+
+		const std::vector<Rect>& currentClipStack() const noexcept
+		{
+			return clipStacks[layerStack.size()];
+		}
+
 		Rect currentClip() const
 		{
-			if (!clipStack.empty())
-				return clipStack.back();
+			const std::vector<Rect>& stack = currentClipStack();
+			if (!stack.empty())
+				return stack.back();
 			return { 0.0f, 0.0f, displaySize.x, displaySize.y };
 		}
 
@@ -383,11 +409,16 @@ namespace orbis
 			if (clip.width <= 0.0f || clip.height <= 0.0f)
 				return;
 
+			LayerState& layer = layers[static_cast<std::size_t>(activeLayer())];
+			data.indices.swap(layer.indices);
+			data.commands.swap(layer.commands);
 			const auto before = data.indices.size();
 			emit(data);
 			const auto count = static_cast<std::uint32_t>(data.indices.size() - before);
 			if (count != 0)
 				detail::addCommand(data, clip, count, textureId);
+			data.indices.swap(layer.indices);
+			data.commands.swap(layer.commands);
 		}
 
 		template <typename Emit>
@@ -456,7 +487,16 @@ namespace orbis
 			impl->contentRegion,
 			false));
 		impl->idStack.clear();
-		impl->clipStack.clear();
+		impl->layerStack.clear();
+		if (impl->clipStacks.empty())
+			impl->clipStacks.resize(1);
+		for (auto& stack : impl->clipStacks)
+			stack.clear();
+		for (auto& layer : impl->layers)
+		{
+			layer.indices.clear();
+			layer.commands.clear();
+		}
 		impl->data.displaySize = impl->displaySize;
 		impl->data.vertices.clear();
 		impl->data.indices.clear();
@@ -465,6 +505,19 @@ namespace orbis
 
 	void Context::render()
 	{
+		impl->data.indices.clear();
+		impl->data.commands.clear();
+		for (std::size_t i = 0; i < Impl::kLayerCount; ++i)
+		{
+			Impl::LayerState& layer = impl->layers[i];
+			const auto offset = static_cast<std::uint32_t>(impl->data.indices.size());
+			impl->data.indices.insert(impl->data.indices.end(), layer.indices.begin(), layer.indices.end());
+			for (DrawCommand command : layer.commands)
+			{
+				command.indexOffset += offset;
+				impl->data.commands.push_back(command);
+			}
+		}
 	}
 
 	void Context::fillRect(Rect rect, Color color, float rounding)
@@ -797,15 +850,33 @@ namespace orbis
 		return { std::max(width, lineWidth), height };
 	}
 
+	void Context::pushLayer(Layer layer)
+	{
+		impl->layerStack.push_back(layer);
+		const std::size_t depth = impl->layerStack.size();
+		if (impl->clipStacks.size() <= depth)
+			impl->clipStacks.resize(depth + 1);
+		impl->clipStacks[depth].clear();
+		impl->clipStacks[depth].push_back({ 0.0f, 0.0f, impl->displaySize.x, impl->displaySize.y });
+	}
+
+	void Context::popLayer()
+	{
+		if (impl->layerStack.empty())
+			return;
+		impl->layerStack.pop_back();
+	}
+
 	void Context::pushClipRect(Rect rect)
 	{
-		impl->clipStack.push_back(impl->toPixels(rect).intersect(impl->currentClip()));
+		impl->currentClipStack().push_back(impl->toPixels(rect).intersect(impl->currentClip()));
 	}
 
 	void Context::popClipRect()
 	{
-		if (!impl->clipStack.empty())
-			impl->clipStack.pop_back();
+		std::vector<Rect>& stack = impl->currentClipStack();
+		if (!stack.empty())
+			stack.pop_back();
 	}
 
 	void Context::setDisplaySize(Vec2 size) noexcept
@@ -1367,7 +1438,7 @@ namespace orbis
 		columns.columns.tallest = std::max(columns.columns.tallest, columnHeight);
 		++columns.columns.index;
 		impl->layoutStack.resize(columns.saved.layoutStackSize);
-		impl->clipStack.resize(columns.saved.clipStackSize);
+		impl->currentClipStack().resize(columns.saved.clipStackSize);
 		impl->idStack.resize(columns.saved.idStackSize);
 		startColumn(columns.columns.index);
 	}

@@ -447,6 +447,29 @@ int main()
 			ui.endWindow();
 		}
 
+		ui.pushLayer(orbis::Layer::foreground);
+		ui.fillRect({ 880.0f, 680.0f, 90.0f, 90.0f }, orbis::Color::hex(0xCC3333));
+		ui.popLayer();
+		ui.pushLayer(orbis::Layer::popup);
+		ui.fillRect({ 820.0f, 620.0f, 90.0f, 90.0f }, orbis::Color::hex(0xCC8833));
+		ui.popLayer();
+		ui.pushLayer(orbis::Layer::background);
+		ui.fillRect({ 760.0f, 560.0f, 90.0f, 90.0f }, orbis::Color::hex(0x3366CC));
+		ui.popLayer();
+		ui.pushLayer(orbis::Layer::overlay);
+		ui.fillRect({ 850.0f, 650.0f, 90.0f, 90.0f }, orbis::Color::hex(0x9944CC));
+		ui.popLayer();
+		ui.pushLayer(orbis::Layer::window);
+		ui.fillRect({ 790.0f, 590.0f, 90.0f, 90.0f }, orbis::Color::hex(0x33AA55));
+		ui.popLayer();
+
+		ui.pushClipRect({ 720.0f, 400.0f, 80.0f, 60.0f });
+		ui.pushLayer(orbis::Layer::popup);
+		ui.fillRect({ 700.0f, 390.0f, 120.0f, 30.0f }, orbis::Color::hex(0x00AAFF));
+		ui.popLayer();
+		ui.fillRect({ 740.0f, 430.0f, 100.0f, 50.0f }, orbis::Color::hex(0xFFAA00));
+		ui.popClipRect();
+
 		ui.render();
 
 		state.d3d.context->OMSetRenderTargets(1, state.d3d.renderTargetView.GetAddressOf(), nullptr);
