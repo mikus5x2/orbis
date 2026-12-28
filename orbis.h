@@ -294,6 +294,7 @@ namespace orbis
 		std::uint32_t indexCount = 0;
 		Rect clipRect;
 		std::uintptr_t textureId = 0;
+		int z = 0;
 	};
 
 	struct DrawData
@@ -334,6 +335,8 @@ namespace orbis
 		void setTheme(const Theme& theme);
 		void pushLayer(Layer layer);
 		void popLayer();
+		void pushZ(int z);
+		void popZ();
 		void pushClipRect(Rect rect);
 		void popClipRect();
 		void setDisplaySize(Vec2 size) noexcept;

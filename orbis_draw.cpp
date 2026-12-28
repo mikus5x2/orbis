@@ -535,7 +535,7 @@ namespace orbis::detail
 		}
 	}
 
-	void addCommand(DrawData& data, Rect clip, std::uint32_t indexCount, std::uintptr_t textureId)
+	void addCommand(DrawData& data, Rect clip, std::uint32_t indexCount, std::uintptr_t textureId, int z)
 	{
 		if (indexCount == 0)
 			return;
@@ -545,7 +545,8 @@ namespace orbis::detail
 		if (!data.commands.empty())
 		{
 			auto& last = data.commands.back();
-			if (last.textureId == textureId &&
+			if (last.z == z &&
+				last.textureId == textureId &&
 				last.clipRect.x == clip.x && last.clipRect.y == clip.y &&
 				last.clipRect.width == clip.width && last.clipRect.height == clip.height &&
 				last.indexOffset + last.indexCount == offset)
@@ -556,6 +557,6 @@ namespace orbis::detail
 		}
 
 		data.commands.push_back({ .indexOffset = offset, .indexCount = indexCount,
-								  .clipRect = clip, .textureId = textureId });
+								  .clipRect = clip, .textureId = textureId, .z = z });
 	}
 }

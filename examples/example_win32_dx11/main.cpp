@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <d3d11.h>
@@ -295,6 +296,9 @@ int main()
 	bool running = true;
 	bool toggled = false;
 	float wheelTotal = 0.0f;
+	float fps = 0.0f;
+	int fpsFrames = 0;
+	auto fpsLastTime = std::chrono::steady_clock::now();
 
 	while (running)
 	{
@@ -317,6 +321,16 @@ int main()
 
 		platform.newFrame();
 		ui.newFrame();
+
+		++fpsFrames;
+		const auto fpsNow = std::chrono::steady_clock::now();
+		const float fpsElapsed = std::chrono::duration<float>(fpsNow - fpsLastTime).count();
+		if (fpsElapsed >= 0.5f)
+		{
+			fps = static_cast<float>(fpsFrames) / fpsElapsed;
+			fpsFrames = 0;
+			fpsLastTime = fpsNow;
+		}
 
 		if (ui.scale() != atlasScale)
 		{
@@ -386,6 +400,10 @@ int main()
 
 		orbis::Color white = orbis::Color::hex(0xFFFFFF);
 		orbis::Color gray = orbis::Color::hex(0x808080);
+
+		char fpsText[64]{};
+		std::snprintf(fpsText, sizeof(fpsText), "fps: %.1f", fps);
+		ui.text({ 100.0f, 20.0f }, fpsText, bodyFont, fontAtlasTexture, white);
 
 		ui.fillRect({ 100.0f, 616.0f, 32.0f, 32.0f }, ui.mouseButtonDown(orbis::MouseButton::left) ? gray : white, 3.0f);
 		ui.fillRect({ 140.0f, 616.0f, 32.0f, 32.0f }, ui.mouseButtonDown(orbis::MouseButton::middle) ? gray : white, 3.0f);
@@ -463,6 +481,25 @@ int main()
 		ui.fillRect({ 790.0f, 590.0f, 90.0f, 90.0f }, orbis::Color::hex(0x33AA55));
 		ui.popLayer();
 
+		ui.pushZ(2);
+		ui.fillRect({ 1120.0f, 560.0f, 80.0f, 80.0f }, orbis::Color::hex(0xCC3333));
+		ui.popZ();
+		ui.pushZ(0);
+		ui.fillRect({ 1030.0f, 470.0f, 80.0f, 80.0f }, orbis::Color::hex(0x33AA55));
+		ui.popZ();
+		ui.pushZ(1);
+		ui.fillRect({ 1060.0f, 500.0f, 80.0f, 80.0f }, orbis::Color::hex(0x3366CC));
+		ui.popZ();
+		ui.pushZ(1);
+		ui.fillRect({ 1090.0f, 530.0f, 80.0f, 80.0f }, orbis::Color::hex(0xCCCC33));
+		ui.popZ();
+
+		ui.pushLayer(orbis::Layer::background);
+		ui.pushZ(100);
+		ui.fillRect({ 1050.0f, 500.0f, 120.0f, 120.0f }, orbis::Color::hex(0x00CCCC));
+		ui.popZ();
+		ui.popLayer();
+
 		ui.pushClipRect({ 720.0f, 400.0f, 80.0f, 60.0f });
 		ui.pushLayer(orbis::Layer::popup);
 		ui.fillRect({ 700.0f, 390.0f, 120.0f, 30.0f }, orbis::Color::hex(0x00AAFF));
@@ -477,7 +514,7 @@ int main()
 		renderer.draw(ui.drawData());
 
 
-		if (FAILED(state.d3d.swapChain->Present(1, 0)))
+		if (FAILED(state.d3d.swapChain->Present(0, 0)))
 		{
 			exitCode = 1;
 			break;

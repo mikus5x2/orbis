@@ -7,6 +7,7 @@
 #include <cmath>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
 namespace orbis
 {
@@ -124,6 +125,52 @@ namespace orbis
 			const float half = thickness * 0.5f;
 			return { std::floor(point.x - half) + half, std::floor(point.y - half) + half };
 		}
+
+		bool commandsSortedByZ(const std::vector<DrawCommand>& commands) noexcept
+		{
+			for (std::size_t i = 1; i < commands.size(); ++i)
+			{
+				if (commands[i].z < commands[i - 1].z)
+					return false;
+			}
+			return true;
+		}
+
+		void stableSortCommandsByZ(std::vector<DrawCommand>& commands, std::vector<DrawCommand>& scratch)
+		{
+			const std::size_t count = commands.size();
+			if (count < 2)
+				return;
+
+			scratch.resize(count);
+			std::vector<DrawCommand>* source = &commands;
+			std::vector<DrawCommand>* destination = &scratch;
+			for (std::size_t width = 1; width < count; width *= 2)
+			{
+				for (std::size_t left = 0; left < count; left += width * 2)
+				{
+					const std::size_t middle = std::min(left + width, count);
+					const std::size_t right = std::min(left + width * 2, count);
+					std::size_t i = left;
+					std::size_t j = middle;
+					std::size_t k = left;
+					while (i < middle && j < right)
+					{
+						if ((*source)[j].z < (*source)[i].z)
+							(*destination)[k++] = (*source)[j++];
+						else
+							(*destination)[k++] = (*source)[i++];
+					}
+					while (i < middle)
+						(*destination)[k++] = (*source)[i++];
+					while (j < right)
+						(*destination)[k++] = (*source)[j++];
+				}
+				std::swap(source, destination);
+			}
+			if (source != &commands)
+				commands = *source;
+		}
 	}
 
 	void appendUtf8(std::string& output, std::uint32_t codepoint)
@@ -218,6 +265,7 @@ namespace orbis
 			std::size_t layoutStackSize = 0;
 			std::size_t idStackSize = 0;
 			std::size_t clipStackSize = 0;
+			std::size_t zStackSize = 0;
 		};
 
 		enum class ContainerKind : std::uint8_t
@@ -292,7 +340,8 @@ namespace orbis
 				padding,
 				layoutStack.size(),
 				idStack.size(),
-				currentClipStack().size()
+				currentClipStack().size(),
+				currentZStack().size()
 			};
 		}
 
@@ -304,6 +353,7 @@ namespace orbis
 			layoutStack.resize(state.layoutStackSize);
 			idStack.resize(state.idStackSize);
 			currentClipStack().resize(state.clipStackSize);
+			currentZStack().resize(state.zStackSize);
 		}
 
 		Font font;
@@ -350,6 +400,8 @@ namespace orbis
 		std::array<LayerState, kLayerCount> layers;
 		std::vector<Layer> layerStack;
 		std::vector<std::vector<Rect>> clipStacks = std::vector<std::vector<Rect>>(1);
+		std::vector<std::vector<int>> zStacks = std::vector<std::vector<int>>(1);
+		std::vector<DrawCommand> commandScratch;
 
 		Id currentId() const noexcept
 		{
@@ -369,6 +421,22 @@ namespace orbis
 		const std::vector<Rect>& currentClipStack() const noexcept
 		{
 			return clipStacks[layerStack.size()];
+		}
+
+		std::vector<int>& currentZStack() noexcept
+		{
+			return zStacks[layerStack.size()];
+		}
+
+		const std::vector<int>& currentZStack() const noexcept
+		{
+			return zStacks[layerStack.size()];
+		}
+
+		int currentZ() const noexcept
+		{
+			const std::vector<int>& stack = currentZStack();
+			return stack.empty() ? 0 : stack.back();
 		}
 
 		Rect currentClip() const
@@ -416,7 +484,7 @@ namespace orbis
 			emit(data);
 			const auto count = static_cast<std::uint32_t>(data.indices.size() - before);
 			if (count != 0)
-				detail::addCommand(data, clip, count, textureId);
+				detail::addCommand(data, clip, count, textureId, currentZ());
 			data.indices.swap(layer.indices);
 			data.commands.swap(layer.commands);
 		}
@@ -492,6 +560,10 @@ namespace orbis
 			impl->clipStacks.resize(1);
 		for (auto& stack : impl->clipStacks)
 			stack.clear();
+		if (impl->zStacks.empty())
+			impl->zStacks.resize(1);
+		for (auto& stack : impl->zStacks)
+			stack.clear();
 		for (auto& layer : impl->layers)
 		{
 			layer.indices.clear();
@@ -510,12 +582,17 @@ namespace orbis
 		for (std::size_t i = 0; i < Impl::kLayerCount; ++i)
 		{
 			Impl::LayerState& layer = impl->layers[i];
-			const auto offset = static_cast<std::uint32_t>(impl->data.indices.size());
-			impl->data.indices.insert(impl->data.indices.end(), layer.indices.begin(), layer.indices.end());
-			for (DrawCommand command : layer.commands)
+			if (!commandsSortedByZ(layer.commands))
+				stableSortCommandsByZ(layer.commands, impl->commandScratch);
+			for (const DrawCommand& command : layer.commands)
 			{
-				command.indexOffset += offset;
-				impl->data.commands.push_back(command);
+				const auto offset = static_cast<std::uint32_t>(impl->data.indices.size());
+				const auto begin = layer.indices.begin() + command.indexOffset;
+				const auto end = begin + command.indexCount;
+				impl->data.indices.insert(impl->data.indices.end(), begin, end);
+				DrawCommand sorted = command;
+				sorted.indexOffset = offset;
+				impl->data.commands.push_back(sorted);
 			}
 		}
 	}
@@ -858,6 +935,9 @@ namespace orbis
 			impl->clipStacks.resize(depth + 1);
 		impl->clipStacks[depth].clear();
 		impl->clipStacks[depth].push_back({ 0.0f, 0.0f, impl->displaySize.x, impl->displaySize.y });
+		if (impl->zStacks.size() <= depth)
+			impl->zStacks.resize(depth + 1);
+		impl->zStacks[depth].clear();
 	}
 
 	void Context::popLayer()
@@ -865,6 +945,18 @@ namespace orbis
 		if (impl->layerStack.empty())
 			return;
 		impl->layerStack.pop_back();
+	}
+
+	void Context::pushZ(int z)
+	{
+		impl->currentZStack().push_back(z);
+	}
+
+	void Context::popZ()
+	{
+		std::vector<int>& stack = impl->currentZStack();
+		if (!stack.empty())
+			stack.pop_back();
 	}
 
 	void Context::pushClipRect(Rect rect)
@@ -1440,6 +1532,7 @@ namespace orbis
 		impl->layoutStack.resize(columns.saved.layoutStackSize);
 		impl->currentClipStack().resize(columns.saved.clipStackSize);
 		impl->idStack.resize(columns.saved.idStackSize);
+		impl->currentZStack().resize(columns.saved.zStackSize);
 		startColumn(columns.columns.index);
 	}
 
