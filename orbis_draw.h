@@ -21,5 +21,6 @@ namespace orbis::detail
 		std::uint32_t outerColor, Vec2 whiteUv);
 	void addStrokeCircle(DrawData& data, Vec2 center, float radius, float thickness, std::uint32_t innerColor,
 		std::uint32_t outerColor, Vec2 whiteUv);
-	void addCommand(DrawData& data, Rect clip, std::uint32_t indexCount, std::uintptr_t textureId, int z);
+	void addCommand(std::vector<DrawCommand>& commands, std::uint32_t offset, Rect clip,
+		std::uint32_t indexCount, std::uintptr_t textureId, int z);
 }

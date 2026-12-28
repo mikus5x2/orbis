@@ -226,31 +226,24 @@ namespace orbis::detail
 				cornerSegments,
 				fringe);
 
-			ColorBuffer contourColors;
-			ColorBuffer fringeColors;
-			for (int i = 0; i < count; ++i)
-			{
-				contourColors[i] = colorAt(contour[i]);
-				fringeColors[i] = contourColors[i] & 0x00FFFFFFu;
-			}
-
 			const Vec2 center{ rect.x + rect.width * 0.5f, rect.y + rect.height * 0.5f };
-			const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
+			const auto base = static_cast<std::uint32_t>(data.vertices.size());
 			addVertex(data, center, whiteUv, colorAt(center));
 
+			// Share the opaque contour between the fill fan and its AA strip.
 			for (int i = 0; i < count; ++i)
 			{
-				addVertex(data, contour[i], whiteUv, contourColors[i]);
+				const auto color = colorAt(contour[i]);
+				addVertex(data, contour[i], whiteUv, color);
+				addVertex(data, fringe[i], whiteUv, color & 0x00FFFFFFu);
 			}
 
 			for (int i = 0; i < count; ++i)
 			{
-				const int next = i + 1 == count ? 0 : i + 1;
-				addTriangle(data, baseVertex, baseVertex + 1 + static_cast<std::uint32_t>(i),
-					baseVertex + 1 + static_cast<std::uint32_t>(next));
+				const auto a = base + 1 + static_cast<std::uint32_t>(i) * 2;
+				const auto b = i + 1 == count ? base + 1 : a + 2;
+				data.indices.insert(data.indices.end(), { base, a, b, a, a + 1, b, b, a + 1, b + 1 });
 			}
-
-			addStrip(data, contour, contourColors, fringe, fringeColors, count, whiteUv);
 		}
 
 		template <typename ColorAt>
@@ -535,16 +528,15 @@ namespace orbis::detail
 		}
 	}
 
-	void addCommand(DrawData& data, Rect clip, std::uint32_t indexCount, std::uintptr_t textureId, int z)
+	void addCommand(std::vector<DrawCommand>& commands, std::uint32_t offset, Rect clip,
+		std::uint32_t indexCount, std::uintptr_t textureId, int z)
 	{
 		if (indexCount == 0)
 			return;
 
-		const auto offset = static_cast<std::uint32_t>(data.indices.size()) - indexCount;
-
-		if (!data.commands.empty())
+		if (!commands.empty())
 		{
-			auto& last = data.commands.back();
+			auto& last = commands.back();
 			if (last.z == z &&
 				last.textureId == textureId &&
 				last.clipRect.x == clip.x && last.clipRect.y == clip.y &&
@@ -556,7 +548,7 @@ namespace orbis::detail
 			}
 		}
 
-		data.commands.push_back({ .indexOffset = offset, .indexCount = indexCount,
+		commands.push_back({ .indexOffset = offset, .indexCount = indexCount,
 								  .clipRect = clip, .textureId = textureId, .z = z });
 	}
 }

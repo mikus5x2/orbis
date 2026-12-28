@@ -5,6 +5,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -91,6 +92,11 @@ namespace orbis
 
 		const Glyph* findGlyph(const Font& font, std::uint32_t codepoint) noexcept
 		{
+			// The default atlas starts with printable ASCII. Custom ranges may be sparse.
+			const auto index = codepoint - 32u;
+			if (index < 95 && index < font.glyphs.size() && font.glyphs[index].codepoint == codepoint)
+				return &font.glyphs[index];
+
 			const auto it = std::lower_bound(
 				font.glyphs.begin(), font.glyphs.end(), codepoint,
 				[](const Glyph& glyph, std::uint32_t value) noexcept { return glyph.codepoint < value; });
@@ -105,6 +111,21 @@ namespace orbis
 				return replacement;
 			return findGlyph(font, '?');
 		}
+
+		struct GlyphLookup
+		{
+			const Font& font;
+			std::optional<const Glyph*> fallback{};
+
+			const Glyph* operator()(std::uint32_t codepoint)
+			{
+				if (const auto* glyph = findGlyph(font, codepoint))
+					return glyph;
+				if (!fallback)
+					fallback = findFallbackGlyph(font);
+				return *fallback;
+			}
+		};
 
 		Rect snapRect(Rect rect) noexcept
 		{
@@ -253,7 +274,6 @@ namespace orbis
 
 		struct LayerState
 		{
-			std::vector<Index> indices;
 			std::vector<DrawCommand> commands;
 		};
 
@@ -575,26 +595,33 @@ namespace orbis
 			return toPixels(rect).contains(mouse) && clip.contains(mouse);
 		}
 
+		Rect drawClip() const noexcept
+		{
+			return drawListActive ? Rect{ 0.0f, 0.0f, displaySize.x, displaySize.y } : currentClip();
+		}
+
+		// Allow for pixel snapping, AA fringes and outward-rounded DX11 scissors.
+		static bool visible(Rect bounds, Rect clip, float margin = 2.0f) noexcept
+		{
+			return bounds.right() + margin > clip.x && bounds.x - margin < clip.right() &&
+				bounds.bottom() + margin > clip.y && bounds.y - margin < clip.bottom();
+		}
+
 		template <typename Emit>
 		void submit(Emit&& emit, std::uintptr_t textureId)
 		{
 			const Layer targetLayer = drawListActive ? drawListLayer : activeLayer();
-			const Rect clip = drawListActive
-				? Rect{ 0.0f, 0.0f, displaySize.x, displaySize.y }
-				: currentClip();
+			const Rect clip = drawClip();
 			if (clip.width <= 0.0f || clip.height <= 0.0f)
 				return;
 
 			LayerState& layer = layers[static_cast<std::size_t>(targetLayer)];
-			data.indices.swap(layer.indices);
-			data.commands.swap(layer.commands);
 			const auto before = data.indices.size();
 			emit(data);
 			const auto count = static_cast<std::uint32_t>(data.indices.size() - before);
 			if (count != 0)
-				detail::addCommand(data, clip, count, textureId, drawListActive ? 0 : currentZ());
-			data.indices.swap(layer.indices);
-			data.commands.swap(layer.commands);
+				detail::addCommand(layer.commands, static_cast<std::uint32_t>(before), clip, count,
+					textureId, drawListActive ? 0 : currentZ());
 		}
 
 		template <typename Emit>
@@ -735,7 +762,6 @@ namespace orbis
 			stack.clear();
 		for (auto& layer : impl->layers)
 		{
-			layer.indices.clear();
 			layer.commands.clear();
 		}
 		impl->data.displaySize = impl->displaySize;
@@ -746,23 +772,14 @@ namespace orbis
 
 	void Context::render()
 	{
-		impl->data.indices.clear();
-		impl->data.commands.clear();
-		for (std::size_t i = 0; i < Impl::kLayerCount; ++i)
+		// Commands reference the shared index buffer in submission order.
+		auto& commands = impl->data.commands;
+		commands.clear();
+		for (auto& layer : impl->layers)
 		{
-			Impl::LayerState& layer = impl->layers[i];
 			if (!commandsSortedByZ(layer.commands))
 				stableSortCommandsByZ(layer.commands, impl->commandScratch);
-			for (const DrawCommand& command : layer.commands)
-			{
-				const auto offset = static_cast<std::uint32_t>(impl->data.indices.size());
-				const auto begin = layer.indices.begin() + command.indexOffset;
-				const auto end = begin + command.indexCount;
-				impl->data.indices.insert(impl->data.indices.end(), begin, end);
-				DrawCommand sorted = command;
-				sorted.indexOffset = offset;
-				impl->data.commands.push_back(sorted);
-			}
+			commands.insert(commands.end(), layer.commands.begin(), layer.commands.end());
 		}
 	}
 
@@ -772,6 +789,8 @@ namespace orbis
 			return;
 
 		const Rect scaledRect = impl->toPixels(rect);
+		if (!Impl::visible(scaledRect, impl->drawClip()))
+			return;
 		const float scaledRounding = rounding * impl->scale;
 		impl->submitShape([&](DrawData& data)
 		{
@@ -788,6 +807,8 @@ namespace orbis
 			return;
 
 		const Rect scaledRect = impl->toPixels(rect);
+		if (!Impl::visible(scaledRect, impl->drawClip()))
+			return;
 		const float scaledRounding = rounding * impl->scale;
 		impl->submitShape([&](DrawData& data)
 		{
@@ -810,6 +831,8 @@ namespace orbis
 		}
 
 		const Rect scaledRect = impl->toPixels(rect);
+		if (!Impl::visible(scaledRect, impl->drawClip()))
+			return;
 		const float scaledThickness = thickness * impl->scale;
 		const float scaledRounding = rounding * impl->scale;
 		const std::uint32_t packedColor = color.packed();
@@ -844,6 +867,8 @@ namespace orbis
 		}
 
 		const Rect scaledRect = impl->toPixels(rect);
+		if (!Impl::visible(scaledRect, impl->drawClip()))
+			return;
 		const float scaledThickness = thickness * impl->scale;
 		const float scaledRounding = rounding * impl->scale;
 		impl->submitShape([&](DrawData& data)
@@ -878,6 +903,10 @@ namespace orbis
 		const float scaledThickness = snapThickness(thickness * impl->scale);
 		const Vec2 scaledFrom = snapLinePoint(impl->toPixels(from), scaledThickness);
 		const Vec2 scaledTo = snapLinePoint(impl->toPixels(to), scaledThickness);
+		const Rect bounds{ std::min(scaledFrom.x, scaledTo.x), std::min(scaledFrom.y, scaledTo.y),
+			std::abs(scaledFrom.x - scaledTo.x), std::abs(scaledFrom.y - scaledTo.y) };
+		if (!Impl::visible(bounds, impl->drawClip(), scaledThickness * 0.5f + 2.0f))
+			return;
 		impl->submitShape([&](DrawData& data)
 		{
 			detail::addSegment(data, scaledFrom, scaledTo, fromColor.packed(), toColor.packed(),
@@ -897,6 +926,9 @@ namespace orbis
 
 		const Vec2 scaledCenter = impl->toPixels(center);
 		const float scaledRadius = radius * impl->scale;
+		if (!Impl::visible({ scaledCenter.x, scaledCenter.y, 0, 0 }, impl->drawClip(),
+			scaledRadius + 2.0f))
+			return;
 		impl->submitShape([&](DrawData& data)
 		{
 			detail::addFillCircle(data, scaledCenter, scaledRadius, innerColor.packed(),
@@ -924,6 +956,9 @@ namespace orbis
 		const Vec2 scaledCenter = impl->toPixels(center);
 		const float scaledRadius = radius * impl->scale;
 		const float scaledThickness = thickness * impl->scale;
+		if (!Impl::visible({ scaledCenter.x, scaledCenter.y, 0, 0 }, impl->drawClip(),
+			scaledRadius + scaledThickness * 0.5f + 2.0f))
+			return;
 		impl->submitShape([&](DrawData& data)
 		{
 			detail::addStrokeCircle(data, scaledCenter, scaledRadius, scaledThickness,
@@ -937,6 +972,8 @@ namespace orbis
 			return;
 
 		const Rect scaledRect = impl->toPixels(rect);
+		if (!Impl::visible(scaledRect, impl->drawClip()))
+			return;
 		impl->submit([&](DrawData& data)
 		{
 			detail::addImage(data, scaledRect, tint.packed());
@@ -1108,10 +1145,11 @@ namespace orbis
 		if (text.empty() || font.glyphs.empty() || texture.id == 0)
 			return;
 
+		const Rect clip = impl->drawClip();
 		const Vec2 origin = impl->toPixels(position);
 		const float scale = impl->scale;
 		const std::uint32_t packedColor = color.packed();
-		const Glyph* fallbackGlyph = findFallbackGlyph(font);
+		GlyphLookup lookup{ font };
 		impl->submit([&](DrawData& data)
 		{
 			float x = std::round(origin.x);
@@ -1126,9 +1164,7 @@ namespace orbis
 					continue;
 				}
 
-				const Glyph* glyph = findGlyph(font, codepoint);
-				if (!glyph)
-					glyph = fallbackGlyph;
+				const Glyph* glyph = lookup(codepoint);
 				if (!glyph)
 					continue;
 
@@ -1140,7 +1176,8 @@ namespace orbis
 						glyph->size.x * scale,
 						glyph->size.y * scale
 					};
-					detail::addTexturedQuad(data, quad, glyph->uv, packedColor);
+					if (Impl::visible(quad, clip, 1.0f))
+						detail::addTexturedQuad(data, quad, glyph->uv, packedColor);
 				}
 
 				x += glyph->advance * scale;
@@ -1208,7 +1245,7 @@ namespace orbis
 		float width = 0.0f;
 		float lineWidth = 0.0f;
 		float height = font.lineHeight;
-		const Glyph* fallbackGlyph = findFallbackGlyph(font);
+		GlyphLookup lookup{ font };
 		for (std::size_t i = 0; i < text.size();)
 		{
 			const std::uint32_t codepoint = decodeUtf8(text, i);
@@ -1220,9 +1257,7 @@ namespace orbis
 				continue;
 			}
 
-			const Glyph* glyph = findGlyph(font, codepoint);
-			if (!glyph)
-				glyph = fallbackGlyph;
+			const Glyph* glyph = lookup(codepoint);
 			if (glyph)
 				lineWidth += glyph->advance;
 		}
