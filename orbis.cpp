@@ -285,6 +285,24 @@ namespace orbis
 			Id id = 0;
 		};
 
+		enum class SurfaceKind : std::uint8_t
+		{
+			root,
+			window,
+			popup
+		};
+
+		struct Surface
+		{
+			SurfaceKind kind = SurfaceKind::root;
+			Id id = 0;
+
+			bool operator==(const Surface& other) const noexcept
+			{
+				return kind == other.kind && id == other.id;
+			}
+		};
+
 		enum class ContainerKind : std::uint8_t
 		{
 			window,
@@ -435,6 +453,7 @@ namespace orbis
 		std::vector<PopupState> popups;
 		std::vector<PopupFrame> popupFrames;
 		std::vector<SavedState> overlayFrames;
+		Surface topSurface;
 
 		Id currentId() const noexcept
 		{
@@ -499,20 +518,6 @@ namespace orbis
 			return it != windowOrder.end() ? static_cast<int>(it - windowOrder.begin()) : 0;
 		}
 
-		Id windowAt(Vec2 point) const noexcept
-		{
-			for (auto it = windowOrder.rbegin(); it != windowOrder.rend(); ++it)
-			{
-				const auto frameIt = windowLastFrame.find(*it);
-				if (frameIt == windowLastFrame.end() || frameIt->second != frameIndex)
-					continue;
-				const auto rectIt = windowRects.find(*it);
-				if (rectIt != windowRects.end() && rectIt->second.contains(point))
-					return *it;
-			}
-			return 0;
-		}
-
 		Vec2 toPixels(Vec2 value) const noexcept
 		{
 			return { value.x * scale, value.y * scale };
@@ -521,6 +526,53 @@ namespace orbis
 		Rect toPixels(Rect rect) const noexcept
 		{
 			return { rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale };
+		}
+
+		Surface currentSurface() const noexcept
+		{
+			if (!popupFrames.empty())
+				return { SurfaceKind::popup, popupFrames.back().id };
+			for (auto it = containerStack.rbegin(); it != containerStack.rend(); ++it)
+			{
+				if (it->kind == ContainerKind::window)
+					return { SurfaceKind::window, it->scrollId };
+			}
+			return {};
+		}
+
+		Surface surfaceAt(Vec2 point) const noexcept
+		{
+			for (auto it = popups.rbegin(); it != popups.rend(); ++it)
+			{
+				if (it->rect.contains(point))
+					return { SurfaceKind::popup, it->id };
+			}
+			for (auto it = windowOrder.rbegin(); it != windowOrder.rend(); ++it)
+			{
+				const auto frameIt = windowLastFrame.find(*it);
+				if (frameIt == windowLastFrame.end() || frameIt->second != frameIndex)
+					continue;
+				const auto rectIt = windowRects.find(*it);
+				if (rectIt != windowRects.end() && rectIt->second.contains(point))
+					return { SurfaceKind::window, *it };
+			}
+			return {};
+		}
+
+		bool hitTestSurface(Rect rect, Surface surface) const noexcept
+		{
+			if (!overlayFrames.empty())
+				return false;
+			const Layer layer = activeLayer();
+			if (layer == Layer::overlay || layer == Layer::foreground)
+				return false;
+			if (!(surface == topSurface))
+				return false;
+			const Rect clip = currentClip();
+			if (clip.width <= 0.0f || clip.height <= 0.0f)
+				return false;
+			const Vec2 mouse = toPixels(mousePosition);
+			return toPixels(rect).contains(mouse) && clip.contains(mouse);
 		}
 
 		template <typename Emit>
@@ -593,6 +645,7 @@ namespace orbis
 			impl->popups.resize(keptPopups);
 		for (Impl::PopupState& popup : impl->popups)
 			popup.submitted = false;
+		impl->topSurface = impl->surfaceAt(impl->mousePosition);
 
 		impl->keysPressed = impl->pendingKeysPressed;
 		impl->keysReleased = impl->pendingKeysReleased;
@@ -629,7 +682,9 @@ namespace orbis
 
 		if (!hadPopups && (impl->mouseButtonsPressed & popupButtonMask) != 0)
 		{
-			const Id window = impl->windowAt(impl->mousePosition);
+			const Id window = impl->topSurface.kind == Impl::SurfaceKind::window
+				? impl->topSurface.id
+				: 0;
 			impl->pressedWindow = window;
 			if (window == 0)
 			{
@@ -1493,15 +1548,16 @@ namespace orbis
 			}
 		}
 
+		const Impl::Surface windowSurface{ Impl::SurfaceKind::window, windowId };
 		const Rect titleBar{ rect.x, rect.y, rect.width, titleBarHeight };
 		const Rect gripRect{ rect.right() - 12.0f, rect.bottom() - 12.0f, 12.0f, 12.0f };
-		const bool gripHovered = hitTest(gripRect);
+		const bool gripHovered = impl->hitTestSurface(gripRect, windowSurface);
 		if (impl->activeId == resizeId || gripHovered)
 			setMouseCursor(Cursor::resizeDiagonal);
 
 		if (impl->activeId == 0 && mouseButtonPressed(MouseButton::left) && impl->pressedWindow == windowId)
 		{
-			if (hitTest(titleBar))
+			if (impl->hitTestSurface(titleBar, windowSurface))
 			{
 				captureMouse(dragId);
 				impl->windowDragOffset = mouse - Vec2{ rect.x, rect.y };
@@ -1535,7 +1591,7 @@ namespace orbis
 		line({ gripX + 7.0f, gripY + 10.0f }, { gripX + 10.0f, gripY + 7.0f },
 			theme.colors.textDisabled, 1.0f);
 
-		const bool hovered = hitTest(rect);
+		const bool hovered = impl->hitTestSurface(rect, windowSurface);
 		if (hovered)
 			setWantCaptureMouse(true);
 
@@ -1667,6 +1723,8 @@ namespace orbis
 		impl->popupFrames.push_back({ saved, popupId });
 		pushLayer(Layer::popup);
 		pushZ(static_cast<int>(popupIndex));
+		if (impl->hitTestSurface(rect, { Impl::SurfaceKind::popup, popupId }))
+			setWantCaptureMouse(true);
 
 		const Theme& theme = impl->theme;
 		fillRect(rect, theme.colors.window, theme.rounding.popup);
@@ -2098,28 +2156,7 @@ namespace orbis
 
 	bool Context::hitTest(Rect rect) const noexcept
 	{
-		if (!impl->overlayFrames.empty())
-			return false;
-
-		const Rect clip = impl->currentClip();
-		if (clip.width <= 0.0f || clip.height <= 0.0f)
-			return false;
-
-		const Vec2 mouse = impl->toPixels(impl->mousePosition);
-		if (!impl->popupFrames.empty())
-		{
-			if (impl->popups.empty() || impl->popups.back().id != impl->popupFrames.back().id)
-				return false;
-		}
-		else if (!impl->popups.empty())
-		{
-			for (const Impl::PopupState& popup : impl->popups)
-			{
-				if (impl->toPixels(popup.rect).contains(mouse))
-					return false;
-			}
-		}
-		return impl->toPixels(rect).contains(mouse) && clip.contains(mouse);
+		return impl->hitTestSurface(rect, impl->currentSurface());
 	}
 
 	Id Context::id(std::string_view label) const noexcept

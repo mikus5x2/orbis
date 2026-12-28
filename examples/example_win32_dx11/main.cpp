@@ -298,6 +298,8 @@ int main()
 	int exitCode = 0;
 	bool running = true;
 	bool toggled = false;
+	int stackClicks[3] = {};
+	int lowScrollClicks = 0;
 	float wheelTotal = 0.0f;
 	float fps = 0.0f;
 	int fpsFrames = 0;
@@ -501,11 +503,47 @@ int main()
 		{
 			if (ui.beginWindow(stackTitles[i], stackRects[i]))
 			{
-				ui.button(orbis::Vec2{ 100.0f, 30.0f }, "button");
-				ui.text(ui.cursorPosition(), ui.isWindowFocused() ? "focused" : "unfocused",
-					bodyFont, fontAtlasTexture, white);
+				if (ui.button(orbis::Vec2{ 100.0f, 30.0f }, "button"))
+					++stackClicks[i];
+				char stackText[64]{};
+				std::snprintf(stackText, sizeof(stackText), "%s clicks:%d",
+					ui.isWindowFocused() ? "focused" : "unfocused", stackClicks[i]);
+				ui.text(ui.cursorPosition(), stackText, bodyFont, fontAtlasTexture, white);
 				ui.endWindow();
 			}
+		}
+
+		if (ui.beginWindow("scroll low", { 720.0f, 25.0f, 240.0f, 190.0f }))
+		{
+			if (ui.beginChild("low content", orbis::Vec2{ 0.0f, 105.0f }))
+			{
+				for (int i = 0; i < 4; ++i)
+				{
+					char label[16]{};
+					std::snprintf(label, sizeof(label), "low %d", i + 1);
+					if (ui.button(orbis::Vec2{ 100.0f, 30.0f }, label))
+						++lowScrollClicks;
+				}
+				ui.endChild();
+			}
+			char lowText[64]{};
+			std::snprintf(lowText, sizeof(lowText), "low clicks:%d", lowScrollClicks);
+			ui.text(ui.cursorPosition(), lowText, bodyFont, fontAtlasTexture, white);
+			ui.endWindow();
+		}
+		if (ui.beginWindow("scroll top", { 750.0f, 60.0f, 170.0f, 115.0f }))
+		{
+			if (ui.beginChild("top content", orbis::Vec2{ 0.0f, 60.0f }))
+			{
+				for (int i = 0; i < 3; ++i)
+				{
+					char label[16]{};
+					std::snprintf(label, sizeof(label), "top %d", i + 1);
+					ui.button(orbis::Vec2{ 100.0f, 30.0f }, label);
+				}
+				ui.endChild();
+			}
+			ui.endWindow();
 		}
 
 		ui.pushLayer(orbis::Layer::foreground);
