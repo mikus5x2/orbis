@@ -407,6 +407,8 @@ namespace orbis
 		std::vector<std::vector<Rect>> clipStacks = std::vector<std::vector<Rect>>(1);
 		std::vector<std::vector<int>> zStacks = std::vector<std::vector<int>>(1);
 		std::vector<DrawCommand> commandScratch;
+		bool drawListActive = false;
+		Layer drawListLayer = Layer::background;
 
 		Id currentId() const noexcept
 		{
@@ -498,18 +500,21 @@ namespace orbis
 		template <typename Emit>
 		void submit(Emit&& emit, std::uintptr_t textureId)
 		{
-			const Rect clip = currentClip();
+			const Layer targetLayer = drawListActive ? drawListLayer : activeLayer();
+			const Rect clip = drawListActive
+				? Rect{ 0.0f, 0.0f, displaySize.x, displaySize.y }
+				: currentClip();
 			if (clip.width <= 0.0f || clip.height <= 0.0f)
 				return;
 
-			LayerState& layer = layers[static_cast<std::size_t>(activeLayer())];
+			LayerState& layer = layers[static_cast<std::size_t>(targetLayer)];
 			data.indices.swap(layer.indices);
 			data.commands.swap(layer.commands);
 			const auto before = data.indices.size();
 			emit(data);
 			const auto count = static_cast<std::uint32_t>(data.indices.size() - before);
 			if (count != 0)
-				detail::addCommand(data, clip, count, textureId, currentZ());
+				detail::addCommand(data, clip, count, textureId, drawListActive ? 0 : currentZ());
 			data.indices.swap(layer.indices);
 			data.commands.swap(layer.commands);
 		}
@@ -844,6 +849,140 @@ namespace orbis
 	{
 		impl->theme = theme;
 		impl->itemSpacing = theme.spacing.itemSpacing;
+	}
+
+	DrawList::DrawList(Context& context, Layer layer) noexcept
+		: context(&context), layer(layer)
+	{
+	}
+
+	void DrawList::fillRect(Rect rect, Color color, float rounding)
+	{
+		if (!context)
+			return;
+		context->beginDrawList(layer);
+		context->fillRect(rect, color, rounding);
+		context->endDrawList();
+	}
+
+	void DrawList::fillRect(Rect rect, const Gradient& gradient, float rounding)
+	{
+		if (!context)
+			return;
+		context->beginDrawList(layer);
+		context->fillRect(rect, gradient, rounding);
+		context->endDrawList();
+	}
+
+	void DrawList::strokeRect(Rect rect, Color color, float thickness, float rounding)
+	{
+		if (!context)
+			return;
+		context->beginDrawList(layer);
+		context->strokeRect(rect, color, thickness, rounding);
+		context->endDrawList();
+	}
+
+	void DrawList::strokeRect(Rect rect, const Gradient& gradient, float thickness, float rounding)
+	{
+		if (!context)
+			return;
+		context->beginDrawList(layer);
+		context->strokeRect(rect, gradient, thickness, rounding);
+		context->endDrawList();
+	}
+
+	void DrawList::line(Vec2 from, Vec2 to, Color color, float thickness)
+	{
+		if (!context)
+			return;
+		context->beginDrawList(layer);
+		context->line(from, to, color, thickness);
+		context->endDrawList();
+	}
+
+	void DrawList::line(Vec2 from, Vec2 to, Color fromColor, Color toColor, float thickness)
+	{
+		if (!context)
+			return;
+		context->beginDrawList(layer);
+		context->line(from, to, fromColor, toColor, thickness);
+		context->endDrawList();
+	}
+
+	void DrawList::fillCircle(Vec2 center, float radius, Color color)
+	{
+		if (!context)
+			return;
+		context->beginDrawList(layer);
+		context->fillCircle(center, radius, color);
+		context->endDrawList();
+	}
+
+	void DrawList::fillCircle(Vec2 center, float radius, Color innerColor, Color outerColor)
+	{
+		if (!context)
+			return;
+		context->beginDrawList(layer);
+		context->fillCircle(center, radius, innerColor, outerColor);
+		context->endDrawList();
+	}
+
+	void DrawList::strokeCircle(Vec2 center, float radius, Color color, float thickness)
+	{
+		if (!context)
+			return;
+		context->beginDrawList(layer);
+		context->strokeCircle(center, radius, color, thickness);
+		context->endDrawList();
+	}
+
+	void DrawList::strokeCircle(Vec2 center, float radius, Color innerColor, Color outerColor, float thickness)
+	{
+		if (!context)
+			return;
+		context->beginDrawList(layer);
+		context->strokeCircle(center, radius, innerColor, outerColor, thickness);
+		context->endDrawList();
+	}
+
+	void DrawList::image(Rect rect, Texture texture, Color tint)
+	{
+		if (!context)
+			return;
+		context->beginDrawList(layer);
+		context->image(rect, texture, tint);
+		context->endDrawList();
+	}
+
+	void DrawList::text(Vec2 position, std::string_view text, const Font& font, Texture texture, Color color)
+	{
+		if (!context)
+			return;
+		context->beginDrawList(layer);
+		context->text(position, text, font, texture, color);
+		context->endDrawList();
+	}
+
+	DrawList Context::backgroundDrawList() noexcept
+	{
+		return DrawList(*this, Layer::background);
+	}
+
+	DrawList Context::foregroundDrawList() noexcept
+	{
+		return DrawList(*this, Layer::foreground);
+	}
+
+	void Context::beginDrawList(Layer layer) noexcept
+	{
+		impl->drawListActive = true;
+		impl->drawListLayer = layer;
+	}
+
+	void Context::endDrawList() noexcept
+	{
+		impl->drawListActive = false;
 	}
 
 	void Context::text(Vec2 position, std::string_view text, const Font& font, Texture texture, Color color)

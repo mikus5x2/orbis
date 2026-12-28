@@ -305,6 +305,32 @@ namespace orbis
 		std::vector<DrawCommand> commands;
 	};
 
+	class Context;
+
+	class DrawList
+	{
+	public:
+		void fillRect(Rect rect, Color color, float rounding = 0.0f);
+		void fillRect(Rect rect, const Gradient& gradient, float rounding = 0.0f);
+		void strokeRect(Rect rect, Color color, float thickness = 1.0f, float rounding = 0.0f);
+		void strokeRect(Rect rect, const Gradient& gradient, float thickness = 1.0f, float rounding = 0.0f);
+		void line(Vec2 from, Vec2 to, Color color, float thickness = 1.0f);
+		void line(Vec2 from, Vec2 to, Color fromColor, Color toColor, float thickness = 1.0f);
+		void fillCircle(Vec2 center, float radius, Color color);
+		void fillCircle(Vec2 center, float radius, Color innerColor, Color outerColor);
+		void strokeCircle(Vec2 center, float radius, Color color, float thickness = 1.0f);
+		void strokeCircle(Vec2 center, float radius, Color innerColor, Color outerColor, float thickness = 1.0f);
+		void image(Rect rect, Texture texture, Color tint = { 1.0f, 1.0f, 1.0f, 1.0f });
+		void text(Vec2 position, std::string_view text, const Font& font, Texture texture,
+			Color color = { 1.0f, 1.0f, 1.0f, 1.0f });
+
+	private:
+		friend class Context;
+		DrawList(Context& context, Layer layer) noexcept;
+		Context* context = nullptr;
+		Layer layer = Layer::background;
+	};
+
 	class Context
 	{
 	public:
@@ -333,6 +359,8 @@ namespace orbis
 		void setAtlas(Texture texture, Vec2 whiteUv);
 		void setFont(const Font& font, Texture texture);
 		void setTheme(const Theme& theme);
+		DrawList backgroundDrawList() noexcept;
+		DrawList foregroundDrawList() noexcept;
 		void pushLayer(Layer layer);
 		void popLayer();
 		void pushZ(int z);
@@ -420,8 +448,11 @@ namespace orbis
 		Context& operator=(Context&&) = delete;
 
 	private:
+		friend class DrawList;
 		struct Impl;
 		std::unique_ptr<Impl> impl;
+		void beginDrawList(Layer layer) noexcept;
+		void endDrawList() noexcept;
 		void finishVerticalLayout();
 		void startColumn(int index);
 	};

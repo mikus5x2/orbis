@@ -439,6 +439,11 @@ int main()
 					ui.button(orbis::Vec2{ 100.0f, 30.0f }, "button 1");
 					ui.button(orbis::Vec2{ 100.0f, 30.0f }, "button 2");
 					ui.button(orbis::Vec2{ 100.0f, 30.0f }, "button 3");
+					const orbis::Vec2 cursorBefore = ui.cursorPosition();
+					ui.backgroundDrawList().fillRect({ 350.0f, 540.0f, 150.0f, 50.0f }, orbis::Color::hex(0xFF00FF));
+					ui.foregroundDrawList().fillRect({ 520.0f, 560.0f, 200.0f, 50.0f }, orbis::Color::hex(0x00FFFF));
+					if (!(ui.cursorPosition() == cursorBefore))
+						std::printf("draw list changed cursor\n");
 					ui.button(orbis::Vec2{ 100.0f, 30.0f }, "button 4");
 					ui.button(orbis::Vec2{ 100.0f, 30.0f }, "button 5");
 					ui.button(orbis::Vec2{ 100.0f, 30.0f }, "button 6");
