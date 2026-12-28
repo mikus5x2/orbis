@@ -319,6 +319,12 @@ namespace orbis
 		Rect contentRegion() const noexcept;
 		void setContentRegion(Rect region) noexcept;
 		Vec2 contentRegionAvail() const noexcept;
+		void pushPadding(Vec2 padding);
+		void popPadding();
+		Vec2 padding() const noexcept;
+		Vec2 itemSpacing() const noexcept;
+		void setItemSpacing(Vec2 spacing) noexcept;
+		void advanceCursor(Vec2 itemSize) noexcept;
 		const DrawData& drawData() const noexcept;
 		float scale() const noexcept;
 		void setScale(float value) noexcept;

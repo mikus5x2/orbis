@@ -156,8 +156,17 @@ namespace orbis
 		float scale = 1.0f;
 		std::uintptr_t atlasTextureId = 0;
 		Vec2 whiteUv{ 0.5f, 0.5f };
+		struct PaddingState
+		{
+			Rect contentRegion;
+			Vec2 padding;
+		};
+
 		Vec2 cursorPosition;
 		Rect contentRegion;
+		Vec2 padding;
+		Vec2 itemSpacing = Theme{}.spacing.itemSpacing;
+		std::vector<PaddingState> paddingStack;
 		Vec2 mousePosition;
 		std::uint8_t mouseButtons = 0;
 		std::uint8_t mouseButtonsPressed = 0;
@@ -275,6 +284,8 @@ namespace orbis
 			impl->displaySize.x / impl->scale,
 			impl->displaySize.y / impl->scale
 		};
+		impl->padding = {};
+		impl->paddingStack.clear();
 		impl->idStack.clear();
 		impl->clipStack.clear();
 		impl->data.displaySize = impl->displaySize;
@@ -635,6 +646,53 @@ namespace orbis
 			std::max(0.0f, region.right() - std::max(impl->cursorPosition.x, region.x)),
 			std::max(0.0f, region.bottom() - std::max(impl->cursorPosition.y, region.y))
 		};
+	}
+
+	void Context::pushPadding(Vec2 padding)
+	{
+		impl->paddingStack.push_back({ impl->contentRegion, impl->padding });
+		const Vec2 amount{ std::max(0.0f, padding.x), std::max(0.0f, padding.y) };
+		const float cursorY = impl->cursorPosition.y;
+		impl->padding += amount;
+		impl->contentRegion.x += amount.x;
+		impl->contentRegion.y += amount.y;
+		impl->contentRegion.width = std::max(0.0f, impl->contentRegion.width - amount.x * 2.0f);
+		impl->contentRegion.height = std::max(0.0f, impl->contentRegion.height - amount.y * 2.0f);
+		impl->cursorPosition = { impl->contentRegion.x, cursorY + amount.y };
+	}
+
+	void Context::popPadding()
+	{
+		if (impl->paddingStack.empty())
+			return;
+
+		const Impl::PaddingState state = impl->paddingStack.back();
+		impl->paddingStack.pop_back();
+		const float cursorY = impl->cursorPosition.y + (impl->padding.y - state.padding.y);
+		impl->contentRegion = state.contentRegion;
+		impl->padding = state.padding;
+		impl->cursorPosition = { impl->contentRegion.x, cursorY };
+	}
+
+	Vec2 Context::padding() const noexcept
+	{
+		return impl->padding;
+	}
+
+	Vec2 Context::itemSpacing() const noexcept
+	{
+		return impl->itemSpacing;
+	}
+
+	void Context::setItemSpacing(Vec2 spacing) noexcept
+	{
+		impl->itemSpacing = spacing;
+	}
+
+	void Context::advanceCursor(Vec2 itemSize) noexcept
+	{
+		impl->cursorPosition.x = impl->contentRegion.x;
+		impl->cursorPosition.y += itemSize.y + impl->itemSpacing.y;
 	}
 
 	const DrawData& Context::drawData() const noexcept
