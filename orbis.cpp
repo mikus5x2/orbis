@@ -15,6 +15,8 @@ namespace orbis
 		constexpr std::size_t kKeyStateCount = 256;
 		constexpr Id kIdSeed = 14695981039346656037ull;
 		constexpr Id kIdPrime = 1099511628211ull;
+		constexpr std::uint64_t kWindowDragTag = 0x64726167u;
+		constexpr std::uint64_t kWindowResizeTag = 0x72657369u;
 
 		Id hashBytes(Id seed, const void* data, std::size_t size) noexcept
 		{
@@ -276,6 +278,9 @@ namespace orbis
 		std::vector<LayoutState> layoutStack;
 		std::vector<ContainerState> containerStack;
 		std::unordered_map<Id, float> scrollOffsets;
+		std::unordered_map<Id, Rect> windowRects;
+		Vec2 windowDragOffset;
+		Vec2 windowResizeOffset;
 		bool wheelConsumed = false;
 		Vec2 mousePosition;
 		std::uint8_t mouseButtons = 0;
@@ -986,14 +991,84 @@ namespace orbis
 		advanceCursor(size);
 	}
 
-	bool Context::beginWindow(std::string_view title, Rect rect)
+	bool Context::beginWindow(std::string_view title, Rect initialRect)
 	{
-		if (!impl->hasFont || rect.width <= 0.0f || rect.height <= 0.0f)
+		if (!impl->hasFont)
+			return false;
+
+		const Id windowId = id(title);
+		const auto rectIt = impl->windowRects.find(windowId);
+		Rect rect = rectIt != impl->windowRects.end() ? rectIt->second : initialRect;
+		if (rect.width <= 0.0f || rect.height <= 0.0f)
 			return false;
 
 		const Font& font = impl->font;
 		const Theme& theme = impl->theme;
 		const float titleBarHeight = font.lineHeight + theme.spacing.framePadding.y * 2.0f;
+		const float minWidth = 120.0f;
+		const float minHeight = titleBarHeight + theme.spacing.windowPadding.y * 2.0f + 30.0f;
+		const Id dragId = hashBytes(windowId, &kWindowDragTag, sizeof(kWindowDragTag));
+		const Id resizeId = hashBytes(windowId, &kWindowResizeTag, sizeof(kWindowResizeTag));
+		const Vec2 mouse = mousePosition();
+		const Vec2 display{
+			impl->displaySize.x / impl->scale,
+			impl->displaySize.y / impl->scale
+		};
+
+		if (impl->activeId == dragId)
+		{
+			if (!mouseButtonDown(MouseButton::left))
+			{
+				releaseMouseCapture(dragId);
+			}
+			else
+			{
+				impl->activeIdSeen = true;
+				rect.x = mouse.x - impl->windowDragOffset.x;
+				rect.y = mouse.y - impl->windowDragOffset.y;
+				const float minX = 32.0f - rect.width;
+				const float maxX = display.x - 32.0f;
+				rect.x = maxX >= minX ? std::clamp(rect.x, minX, maxX) : minX;
+				const float maxY = display.y - titleBarHeight;
+				rect.y = maxY >= 0.0f ? std::clamp(rect.y, 0.0f, maxY) : 0.0f;
+			}
+		}
+		else if (impl->activeId == resizeId)
+		{
+			if (!mouseButtonDown(MouseButton::left))
+			{
+				releaseMouseCapture(resizeId);
+			}
+			else
+			{
+				impl->activeIdSeen = true;
+				rect.width = std::max(minWidth, mouse.x - impl->windowResizeOffset.x - rect.x);
+				rect.height = std::max(minHeight, mouse.y - impl->windowResizeOffset.y - rect.y);
+			}
+		}
+
+		const Rect titleBar{ rect.x, rect.y, rect.width, titleBarHeight };
+		const Rect gripRect{ rect.right() - 12.0f, rect.bottom() - 12.0f, 12.0f, 12.0f };
+		const bool gripHovered = hitTest(gripRect);
+		if (impl->activeId == resizeId || gripHovered)
+			setMouseCursor(Cursor::resizeDiagonal);
+
+		if (impl->activeId == 0 && mouseButtonPressed(MouseButton::left))
+		{
+			if (hitTest(titleBar))
+			{
+				captureMouse(dragId);
+				impl->windowDragOffset = mouse - Vec2{ rect.x, rect.y };
+			}
+			else if (gripHovered)
+			{
+				captureMouse(resizeId);
+				impl->windowResizeOffset = mouse - Vec2{ rect.right(), rect.bottom() };
+			}
+		}
+
+		impl->windowRects[windowId] = rect;
+
 		fillRect(rect, theme.colors.window, theme.rounding.window);
 		fillRect({ rect.x, rect.y, rect.width, titleBarHeight }, theme.colors.child);
 		strokeRect(rect, theme.colors.border, 1.0f, theme.rounding.window);
@@ -1001,6 +1076,12 @@ namespace orbis
 			rect.x + theme.spacing.framePadding.x,
 			rect.y + theme.spacing.framePadding.y
 		}, title, font, impl->texture, theme.colors.text);
+		const float gripX = rect.right() - 12.0f;
+		const float gripY = rect.bottom() - 12.0f;
+		line({ gripX + 4.0f, gripY + 10.0f }, { gripX + 10.0f, gripY + 4.0f },
+			theme.colors.textDisabled, 1.0f);
+		line({ gripX + 7.0f, gripY + 10.0f }, { gripX + 10.0f, gripY + 7.0f },
+			theme.colors.textDisabled, 1.0f);
 
 		const bool hovered = hitTest(rect);
 		if (hovered)
@@ -1012,8 +1093,7 @@ namespace orbis
 			std::max(0.0f, rect.width - theme.spacing.windowPadding.x * 2.0f),
 			std::max(0.0f, rect.height - titleBarHeight - theme.spacing.windowPadding.y * 2.0f)
 		};
-		const Id scrollId = id(title);
-		const float scrollY = std::max(0.0f, impl->scrollYFor(scrollId));
+		const float scrollY = std::max(0.0f, impl->scrollYFor(windowId));
 		const Vec2 contentOrigin{ content.x, content.y - scrollY };
 
 		impl->containerStack.push_back({
@@ -1021,7 +1101,7 @@ namespace orbis
 			impl->saveState(),
 			rect,
 			content,
-			scrollId,
+			windowId,
 			scrollY,
 			hovered
 		});

@@ -411,7 +411,7 @@ int main()
 		if (ui.button({ 680.0f, 480.0f, 140.0f, 36.0f }, "toggle", bodyFont, fontAtlasTexture, theme))
 			toggled = !toggled;
 
-		if (ui.beginWindow("Home", { 1000.0f, 100.0f, 320.0f, 300.0f }))
+		if (ui.beginWindow("Home", { 1000.0f, 100.0f, 320.0f, 200.0f }))
 		{
 			if (ui.beginChild("Left", orbis::Vec2{ 140.0f, 120.0f }))
 			{

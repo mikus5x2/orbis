@@ -161,6 +161,7 @@ namespace orbis
 		resizeHorizontal,
 		resizeVertical,
 		resizeAll,
+		resizeDiagonal,
 		notAllowed,
 		wait
 	};

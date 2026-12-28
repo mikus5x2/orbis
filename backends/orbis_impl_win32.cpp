@@ -167,6 +167,7 @@ namespace orbis
 			case Cursor::resizeHorizontal: return IDC_SIZEWE;
 			case Cursor::resizeVertical: return IDC_SIZENS;
 			case Cursor::resizeAll: return IDC_SIZEALL;
+			case Cursor::resizeDiagonal: return IDC_SIZENWSE;
 			case Cursor::notAllowed: return IDC_NO;
 			case Cursor::wait: return IDC_WAIT;
 			}
