@@ -156,17 +156,27 @@ namespace orbis
 		float scale = 1.0f;
 		std::uintptr_t atlasTextureId = 0;
 		Vec2 whiteUv{ 0.5f, 0.5f };
-		struct PaddingState
+		enum class LayoutDirection : std::uint8_t
 		{
-			Rect contentRegion;
+			vertical,
+			horizontal
+		};
+
+		struct LayoutState
+		{
+			LayoutDirection direction = LayoutDirection::vertical;
+			Vec2 origin;
+			Vec2 extent;
 			Vec2 padding;
+			Rect contentRegion;
+			bool paddingLayout = false;
 		};
 
 		Vec2 cursorPosition;
 		Rect contentRegion;
 		Vec2 padding;
 		Vec2 itemSpacing = Theme{}.spacing.itemSpacing;
-		std::vector<PaddingState> paddingStack;
+		std::vector<LayoutState> layoutStack;
 		Vec2 mousePosition;
 		std::uint8_t mouseButtons = 0;
 		std::uint8_t mouseButtonsPressed = 0;
@@ -285,7 +295,15 @@ namespace orbis
 			impl->displaySize.y / impl->scale
 		};
 		impl->padding = {};
-		impl->paddingStack.clear();
+		impl->layoutStack.clear();
+		impl->layoutStack.push_back({
+			Impl::LayoutDirection::vertical,
+			{ impl->contentRegion.x, impl->contentRegion.y },
+			{},
+			{},
+			impl->contentRegion,
+			false
+		});
 		impl->idStack.clear();
 		impl->clipStack.clear();
 		impl->data.displaySize = impl->displaySize;
@@ -571,6 +589,14 @@ namespace orbis
 		return clicked;
 	}
 
+	bool Context::button(Vec2 size, std::string_view label, const Font& font, Texture texture, const Theme& theme)
+	{
+		const Vec2 position = impl->cursorPosition;
+		const bool clicked = button({ position.x, position.y, size.x, size.y }, label, font, texture, theme);
+		advanceCursor(size);
+		return clicked;
+	}
+
 	Vec2 Context::measureText(std::string_view text, const Font& font) const noexcept
 	{
 		if (text.empty())
@@ -636,6 +662,11 @@ namespace orbis
 	void Context::setContentRegion(Rect region) noexcept
 	{
 		impl->contentRegion = region;
+		if (!impl->layoutStack.empty())
+		{
+			impl->layoutStack.back().origin = { region.x, region.y };
+			impl->layoutStack.back().extent = {};
+		}
 		impl->cursorPosition = { region.x, region.y };
 	}
 
@@ -650,28 +681,40 @@ namespace orbis
 
 	void Context::pushPadding(Vec2 padding)
 	{
-		impl->paddingStack.push_back({ impl->contentRegion, impl->padding });
 		const Vec2 amount{ std::max(0.0f, padding.x), std::max(0.0f, padding.y) };
-		const float cursorY = impl->cursorPosition.y;
+		const Vec2 origin = impl->cursorPosition + amount;
+		impl->layoutStack.push_back({
+			Impl::LayoutDirection::vertical,
+			origin,
+			{},
+			amount,
+			impl->contentRegion,
+			true
+		});
 		impl->padding += amount;
 		impl->contentRegion.x += amount.x;
 		impl->contentRegion.y += amount.y;
 		impl->contentRegion.width = std::max(0.0f, impl->contentRegion.width - amount.x * 2.0f);
 		impl->contentRegion.height = std::max(0.0f, impl->contentRegion.height - amount.y * 2.0f);
-		impl->cursorPosition = { impl->contentRegion.x, cursorY + amount.y };
+		impl->cursorPosition = origin;
 	}
 
 	void Context::popPadding()
 	{
-		if (impl->paddingStack.empty())
+		if (impl->layoutStack.size() <= 1)
 			return;
 
-		const Impl::PaddingState state = impl->paddingStack.back();
-		impl->paddingStack.pop_back();
-		const float cursorY = impl->cursorPosition.y + (impl->padding.y - state.padding.y);
+		const Impl::LayoutState state = impl->layoutStack.back();
+		if (!state.paddingLayout)
+			return;
+
+		impl->layoutStack.pop_back();
+		impl->padding -= state.padding;
 		impl->contentRegion = state.contentRegion;
-		impl->padding = state.padding;
-		impl->cursorPosition = { impl->contentRegion.x, cursorY };
+		impl->cursorPosition = state.origin - state.padding;
+		const Vec2 extent = state.extent + state.padding * 2.0f;
+		if (extent.x > 0.0f || extent.y > 0.0f)
+			advanceCursor(extent);
 	}
 
 	Vec2 Context::padding() const noexcept
@@ -691,8 +734,80 @@ namespace orbis
 
 	void Context::advanceCursor(Vec2 itemSize) noexcept
 	{
-		impl->cursorPosition.x = impl->contentRegion.x;
-		impl->cursorPosition.y += itemSize.y + impl->itemSpacing.y;
+		if (impl->layoutStack.empty())
+			return;
+
+		Impl::LayoutState& layout = impl->layoutStack.back();
+		layout.extent.x = std::max(layout.extent.x, impl->cursorPosition.x + itemSize.x - layout.origin.x);
+		layout.extent.y = std::max(layout.extent.y, impl->cursorPosition.y + itemSize.y - layout.origin.y);
+		if (layout.direction == Impl::LayoutDirection::vertical)
+		{
+			impl->cursorPosition = {
+				layout.origin.x,
+				impl->cursorPosition.y + itemSize.y + impl->itemSpacing.y
+			};
+		}
+		else
+		{
+			impl->cursorPosition = {
+				impl->cursorPosition.x + itemSize.x + impl->itemSpacing.x,
+				layout.origin.y
+			};
+		}
+	}
+
+	void Context::beginVertical()
+	{
+		impl->layoutStack.push_back({
+			Impl::LayoutDirection::vertical,
+			impl->cursorPosition,
+			{},
+			{},
+			{},
+			false
+		});
+	}
+
+	void Context::endVertical()
+	{
+		if (impl->layoutStack.size() <= 1)
+			return;
+
+		const Impl::LayoutState state = impl->layoutStack.back();
+		if (state.paddingLayout || state.direction != Impl::LayoutDirection::vertical)
+			return;
+
+		impl->layoutStack.pop_back();
+		impl->cursorPosition = state.origin;
+		if (state.extent.x > 0.0f || state.extent.y > 0.0f)
+			advanceCursor(state.extent);
+	}
+
+	void Context::beginHorizontal()
+	{
+		impl->layoutStack.push_back({
+			Impl::LayoutDirection::horizontal,
+			impl->cursorPosition,
+			{},
+			{},
+			{},
+			false
+		});
+	}
+
+	void Context::endHorizontal()
+	{
+		if (impl->layoutStack.size() <= 1)
+			return;
+
+		const Impl::LayoutState state = impl->layoutStack.back();
+		if (state.paddingLayout || state.direction != Impl::LayoutDirection::horizontal)
+			return;
+
+		impl->layoutStack.pop_back();
+		impl->cursorPosition = state.origin;
+		if (state.extent.x > 0.0f || state.extent.y > 0.0f)
+			advanceCursor(state.extent);
 	}
 
 	const DrawData& Context::drawData() const noexcept
