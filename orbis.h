@@ -389,6 +389,14 @@ namespace orbis
 		bool beginWindow(std::string_view title, Rect rect);
 		void endWindow();
 		bool isWindowFocused() const noexcept;
+		void openPopup(Id id);
+		void openPopup(std::string_view id);
+		bool beginPopup(Id id, Vec2 size);
+		bool beginPopup(std::string_view id, Vec2 size);
+		void endPopup();
+		void closeCurrentPopup();
+		void beginOverlay(Rect rect);
+		void endOverlay();
 		bool beginChild(std::string_view id, Vec2 size);
 		void endChild();
 		void beginGroup();

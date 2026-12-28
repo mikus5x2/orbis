@@ -292,6 +292,9 @@ int main()
 	};
 	ui.setTheme(theme);
 
+	const orbis::Id popupOneId = ui.id("popup one");
+	const orbis::Id popupTwoId = ui.id("popup two");
+
 	int exitCode = 0;
 	bool running = true;
 	bool toggled = false;
@@ -430,7 +433,7 @@ int main()
 		if (ui.button({ 680.0f, 480.0f, 140.0f, 36.0f }, "toggle", bodyFont, fontAtlasTexture, theme))
 			toggled = !toggled;
 
-		if (ui.beginWindow("home", { 1000.0f, 100.0f, 320.0f, 300.0f }))
+		if (ui.beginWindow("home", { 1000.0f, 100.0f, 320.0f, 400.0f }))
 		{
 			if (ui.beginColumns(2))
 			{
@@ -467,6 +470,24 @@ int main()
 			ui.button(orbis::Vec2{ 100.0f, 30.0f }, "right side test");
 			ui.popAlignment();
 			ui.popAlignment();
+			ui.pushAlignment(orbis::Align::right);
+			if (ui.button(orbis::Vec2{ 130.0f, 30.0f }, "open popup"))
+				ui.openPopup(popupOneId);
+			ui.popAlignment();
+			if (ui.beginPopup(popupOneId, orbis::Vec2{ 230.0f, 120.0f }))
+			{
+				if (ui.button(orbis::Vec2{ 170.0f, 30.0f }, "open second"))
+					ui.openPopup(popupTwoId);
+				if (ui.button(orbis::Vec2{ 170.0f, 30.0f }, "close current"))
+					ui.closeCurrentPopup();
+				ui.endPopup();
+			}
+			if (ui.beginPopup(popupTwoId, orbis::Vec2{ 210.0f, 100.0f }))
+			{
+				if (ui.button(orbis::Vec2{ 160.0f, 30.0f }, "close second"))
+					ui.closeCurrentPopup();
+				ui.endPopup();
+			}
 			ui.endWindow();
 		}
 

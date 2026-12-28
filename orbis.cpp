@@ -263,9 +263,26 @@ namespace orbis
 			Rect contentRegion;
 			Vec2 padding;
 			std::size_t layoutStackSize = 0;
+			std::size_t containerStackSize = 0;
+			std::size_t alignmentStackSize = 0;
 			std::size_t idStackSize = 0;
 			std::size_t clipStackSize = 0;
 			std::size_t zStackSize = 0;
+			std::size_t layerStackSize = 0;
+		};
+
+		struct PopupState
+		{
+			Id id = 0;
+			Vec2 openPosition;
+			Rect rect;
+			bool submitted = false;
+		};
+
+		struct PopupFrame
+		{
+			SavedState saved;
+			Id id = 0;
 		};
 
 		enum class ContainerKind : std::uint8_t
@@ -339,21 +356,27 @@ namespace orbis
 				contentRegion,
 				padding,
 				layoutStack.size(),
+				containerStack.size(),
+				alignmentStack.size(),
 				idStack.size(),
 				currentClipStack().size(),
-				currentZStack().size()
+				currentZStack().size(),
+				layerStack.size()
 			};
 		}
 
 		void restoreState(const SavedState& state) noexcept
 		{
-			cursorPosition = state.cursorPosition;
-			contentRegion = state.contentRegion;
-			padding = state.padding;
+			layerStack.resize(state.layerStackSize);
+			containerStack.resize(state.containerStackSize);
+			alignmentStack.resize(state.alignmentStackSize);
 			layoutStack.resize(state.layoutStackSize);
 			idStack.resize(state.idStackSize);
 			currentClipStack().resize(state.clipStackSize);
 			currentZStack().resize(state.zStackSize);
+			cursorPosition = state.cursorPosition;
+			contentRegion = state.contentRegion;
+			padding = state.padding;
 		}
 
 		Font font;
@@ -409,6 +432,9 @@ namespace orbis
 		std::vector<DrawCommand> commandScratch;
 		bool drawListActive = false;
 		Layer drawListLayer = Layer::background;
+		std::vector<PopupState> popups;
+		std::vector<PopupFrame> popupFrames;
+		std::vector<SavedState> overlayFrames;
 
 		Id currentId() const noexcept
 		{
@@ -560,7 +586,48 @@ namespace orbis
 		impl->pendingMouseButtonsPressed = 0;
 		impl->pendingMouseButtonsReleased = 0;
 		impl->pressedWindow = 0;
-		if ((impl->mouseButtonsPressed & (mouseButtonMask(MouseButton::left) | mouseButtonMask(MouseButton::right))) != 0)
+		std::size_t keptPopups = 0;
+		while (keptPopups < impl->popups.size() && impl->popups[keptPopups].submitted)
+			++keptPopups;
+		if (keptPopups < impl->popups.size())
+			impl->popups.resize(keptPopups);
+		for (Impl::PopupState& popup : impl->popups)
+			popup.submitted = false;
+
+		impl->keysPressed = impl->pendingKeysPressed;
+		impl->keysReleased = impl->pendingKeysReleased;
+		impl->pendingKeysPressed.fill(0);
+		impl->pendingKeysReleased.fill(0);
+
+		const bool hadPopups = !impl->popups.empty();
+		const std::uint8_t popupButtonMask =
+			mouseButtonMask(MouseButton::left) | mouseButtonMask(MouseButton::right);
+		const bool popupPress = hadPopups && (impl->mouseButtonsPressed & popupButtonMask) != 0;
+		bool popupPressConsumed = false;
+		if (popupPress)
+		{
+			int containing = -1;
+			for (std::size_t i = 0; i < impl->popups.size(); ++i)
+			{
+				if (impl->popups[i].rect.contains(impl->mousePosition))
+					containing = static_cast<int>(i);
+			}
+			const int top = static_cast<int>(impl->popups.size()) - 1;
+			if (containing < top)
+			{
+				if (containing < 0)
+					impl->popups.clear();
+				else
+					impl->popups.resize(static_cast<std::size_t>(containing + 1));
+				popupPressConsumed = true;
+			}
+		}
+		if (popupPressConsumed)
+			impl->mouseButtonsPressed = static_cast<std::uint8_t>(impl->mouseButtonsPressed & ~popupButtonMask);
+		if (impl->keysPressed[static_cast<std::size_t>(Key::escape)] && !impl->popups.empty())
+			impl->popups.pop_back();
+
+		if (!hadPopups && (impl->mouseButtonsPressed & popupButtonMask) != 0)
 		{
 			const Id window = impl->windowAt(impl->mousePosition);
 			impl->pressedWindow = window;
@@ -580,10 +647,6 @@ namespace orbis
 			}
 		}
 		++impl->frameIndex;
-		impl->keysPressed = impl->pendingKeysPressed;
-		impl->keysReleased = impl->pendingKeysReleased;
-		impl->pendingKeysPressed.fill(0);
-		impl->pendingKeysReleased.fill(0);
 		impl->textInput.swap(impl->pendingTextInput);
 		impl->pendingTextInput.clear();
 		impl->cursorShape = Cursor::arrow;
@@ -1550,6 +1613,146 @@ namespace orbis
 		return false;
 	}
 
+	void Context::openPopup(Id popupId)
+	{
+		if (popupId == 0)
+			return;
+		for (const Impl::PopupState& popup : impl->popups)
+		{
+			if (popup.id == popupId)
+				return;
+		}
+
+		Impl::PopupState popup;
+		popup.id = popupId;
+		popup.openPosition = impl->mousePosition;
+		popup.submitted = true;
+		impl->popups.push_back(popup);
+	}
+
+	void Context::openPopup(std::string_view popupId)
+	{
+		openPopup(id(popupId));
+	}
+
+	bool Context::beginPopup(Id popupId, Vec2 size)
+	{
+		if (size.x <= 0.0f || size.y <= 0.0f)
+			return false;
+
+		auto it = impl->popups.end();
+		for (auto current = impl->popups.begin(); current != impl->popups.end(); ++current)
+		{
+			if (current->id == popupId)
+				it = current;
+		}
+		if (it == impl->popups.end())
+			return false;
+
+		const std::size_t popupIndex = static_cast<std::size_t>(it - impl->popups.begin());
+		const Vec2 display{
+			impl->displaySize.x / impl->scale,
+			impl->displaySize.y / impl->scale
+		};
+		const float maxX = std::max(0.0f, display.x - size.x);
+		const float maxY = std::max(0.0f, display.y - size.y);
+		const float x = std::clamp(it->openPosition.x, 0.0f, maxX);
+		const float y = std::clamp(it->openPosition.y, 0.0f, maxY);
+		const Rect rect{ x, y, size.x, size.y };
+		it->openPosition = { x, y };
+		it->rect = rect;
+		it->submitted = true;
+
+		const Impl::SavedState saved = impl->saveState();
+		impl->popupFrames.push_back({ saved, popupId });
+		pushLayer(Layer::popup);
+		pushZ(static_cast<int>(popupIndex));
+
+		const Theme& theme = impl->theme;
+		fillRect(rect, theme.colors.window, theme.rounding.popup);
+		strokeRect(rect, theme.colors.border, 1.0f, theme.rounding.popup);
+
+		const Rect content{
+			rect.x + theme.spacing.windowPadding.x,
+			rect.y + theme.spacing.windowPadding.y,
+			std::max(0.0f, rect.width - theme.spacing.windowPadding.x * 2.0f),
+			std::max(0.0f, rect.height - theme.spacing.windowPadding.y * 2.0f)
+		};
+		const Vec2 contentOrigin{ content.x, content.y };
+		impl->contentRegion = content;
+		impl->padding = {};
+		impl->cursorPosition = contentOrigin;
+		pushClipRect(content);
+		pushId(popupId);
+		impl->layoutStack.push_back(impl->makeLayout(
+			Impl::LayoutDirection::vertical,
+			contentOrigin,
+			{},
+			content,
+			false,
+			true));
+		return true;
+	}
+
+	bool Context::beginPopup(std::string_view popupId, Vec2 size)
+	{
+		return beginPopup(id(popupId), size);
+	}
+
+	void Context::endPopup()
+	{
+		if (impl->popupFrames.empty())
+			return;
+
+		const Impl::SavedState saved = impl->popupFrames.back().saved;
+		impl->popupFrames.pop_back();
+		impl->restoreState(saved);
+	}
+
+	void Context::closeCurrentPopup()
+	{
+		if (impl->popupFrames.empty())
+			return;
+
+		const Id current = impl->popupFrames.back().id;
+		for (std::size_t i = 0; i < impl->popups.size(); ++i)
+		{
+			if (impl->popups[i].id == current)
+			{
+				impl->popups.resize(i);
+				return;
+			}
+		}
+	}
+
+	void Context::beginOverlay(Rect rect)
+	{
+		const Impl::SavedState saved = impl->saveState();
+		impl->overlayFrames.push_back(saved);
+		pushLayer(Layer::overlay);
+		impl->contentRegion = rect;
+		impl->padding = {};
+		impl->cursorPosition = { rect.x, rect.y };
+		pushClipRect(rect);
+		impl->layoutStack.push_back(impl->makeLayout(
+			Impl::LayoutDirection::vertical,
+			impl->cursorPosition,
+			{},
+			rect,
+			false,
+			true));
+	}
+
+	void Context::endOverlay()
+	{
+		if (impl->overlayFrames.empty())
+			return;
+
+		const Impl::SavedState saved = impl->overlayFrames.back();
+		impl->overlayFrames.pop_back();
+		impl->restoreState(saved);
+	}
+
 	bool Context::beginChild(std::string_view id, Vec2 size)
 	{
 		Vec2 finalSize = size;
@@ -1895,11 +2098,27 @@ namespace orbis
 
 	bool Context::hitTest(Rect rect) const noexcept
 	{
+		if (!impl->overlayFrames.empty())
+			return false;
+
 		const Rect clip = impl->currentClip();
 		if (clip.width <= 0.0f || clip.height <= 0.0f)
 			return false;
 
 		const Vec2 mouse = impl->toPixels(impl->mousePosition);
+		if (!impl->popupFrames.empty())
+		{
+			if (impl->popups.empty() || impl->popups.back().id != impl->popupFrames.back().id)
+				return false;
+		}
+		else if (!impl->popups.empty())
+		{
+			for (const Impl::PopupState& popup : impl->popups)
+			{
+				if (impl->toPixels(popup.rect).contains(mouse))
+					return false;
+			}
+		}
 		return impl->toPixels(rect).contains(mouse) && clip.contains(mouse);
 	}
 
