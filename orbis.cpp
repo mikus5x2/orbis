@@ -169,8 +169,26 @@ namespace orbis
 			Vec2 extent;
 			Vec2 padding;
 			Rect contentRegion;
+			Vec2 previousItemPosition;
+			Vec2 previousItemSize;
+			float lineTop = 0.0f;
+			float lineHeight = 0.0f;
 			bool paddingLayout = false;
+			bool hasItem = false;
 		};
+
+		LayoutState makeLayout(LayoutDirection direction, Vec2 origin, Vec2 padding = {},
+			Rect contentRegion = {}, bool paddingLayout = false) const noexcept
+		{
+			LayoutState layout;
+			layout.direction = direction;
+			layout.origin = origin;
+			layout.padding = padding;
+			layout.contentRegion = contentRegion;
+			layout.lineTop = origin.y;
+			layout.paddingLayout = paddingLayout;
+			return layout;
+		}
 
 		Vec2 cursorPosition;
 		Rect contentRegion;
@@ -296,14 +314,12 @@ namespace orbis
 		};
 		impl->padding = {};
 		impl->layoutStack.clear();
-		impl->layoutStack.push_back({
+		impl->layoutStack.push_back(impl->makeLayout(
 			Impl::LayoutDirection::vertical,
 			{ impl->contentRegion.x, impl->contentRegion.y },
 			{},
-			{},
 			impl->contentRegion,
-			false
-		});
+			false));
 		impl->idStack.clear();
 		impl->clipStack.clear();
 		impl->data.displaySize = impl->displaySize;
@@ -664,8 +680,14 @@ namespace orbis
 		impl->contentRegion = region;
 		if (!impl->layoutStack.empty())
 		{
-			impl->layoutStack.back().origin = { region.x, region.y };
-			impl->layoutStack.back().extent = {};
+			Impl::LayoutState& layout = impl->layoutStack.back();
+			layout.origin = { region.x, region.y };
+			layout.extent = {};
+			layout.previousItemPosition = {};
+			layout.previousItemSize = {};
+			layout.lineTop = region.y;
+			layout.lineHeight = 0.0f;
+			layout.hasItem = false;
 		}
 		impl->cursorPosition = { region.x, region.y };
 	}
@@ -683,14 +705,12 @@ namespace orbis
 	{
 		const Vec2 amount{ std::max(0.0f, padding.x), std::max(0.0f, padding.y) };
 		const Vec2 origin = impl->cursorPosition + amount;
-		impl->layoutStack.push_back({
+		impl->layoutStack.push_back(impl->makeLayout(
 			Impl::LayoutDirection::vertical,
 			origin,
-			{},
 			amount,
 			impl->contentRegion,
-			true
-		});
+			true));
 		impl->padding += amount;
 		impl->contentRegion.x += amount.x;
 		impl->contentRegion.y += amount.y;
@@ -738,19 +758,31 @@ namespace orbis
 			return;
 
 		Impl::LayoutState& layout = impl->layoutStack.back();
-		layout.extent.x = std::max(layout.extent.x, impl->cursorPosition.x + itemSize.x - layout.origin.x);
-		layout.extent.y = std::max(layout.extent.y, impl->cursorPosition.y + itemSize.y - layout.origin.y);
+		const Vec2 itemPosition = impl->cursorPosition;
+		layout.extent.x = std::max(layout.extent.x, itemPosition.x + itemSize.x - layout.origin.x);
+		layout.extent.y = std::max(layout.extent.y, itemPosition.y + itemSize.y - layout.origin.y);
+		layout.previousItemPosition = itemPosition;
+		layout.previousItemSize = itemSize;
+		layout.hasItem = true;
 		if (layout.direction == Impl::LayoutDirection::vertical)
 		{
+			if (itemPosition.y != layout.lineTop)
+			{
+				layout.lineTop = itemPosition.y;
+				layout.lineHeight = 0.0f;
+			}
+			layout.lineHeight = std::max(layout.lineHeight, itemSize.y);
 			impl->cursorPosition = {
 				layout.origin.x,
-				impl->cursorPosition.y + itemSize.y + impl->itemSpacing.y
+				layout.lineTop + layout.lineHeight + impl->itemSpacing.y
 			};
 		}
 		else
 		{
+			layout.lineTop = layout.origin.y;
+			layout.lineHeight = std::max(layout.lineHeight, itemSize.y);
 			impl->cursorPosition = {
-				impl->cursorPosition.x + itemSize.x + impl->itemSpacing.x,
+				itemPosition.x + itemSize.x + impl->itemSpacing.x,
 				layout.origin.y
 			};
 		}
@@ -758,14 +790,7 @@ namespace orbis
 
 	void Context::beginVertical()
 	{
-		impl->layoutStack.push_back({
-			Impl::LayoutDirection::vertical,
-			impl->cursorPosition,
-			{},
-			{},
-			{},
-			false
-		});
+		impl->layoutStack.push_back(impl->makeLayout(Impl::LayoutDirection::vertical, impl->cursorPosition));
 	}
 
 	void Context::endVertical()
@@ -785,14 +810,7 @@ namespace orbis
 
 	void Context::beginHorizontal()
 	{
-		impl->layoutStack.push_back({
-			Impl::LayoutDirection::horizontal,
-			impl->cursorPosition,
-			{},
-			{},
-			{},
-			false
-		});
+		impl->layoutStack.push_back(impl->makeLayout(Impl::LayoutDirection::horizontal, impl->cursorPosition));
 	}
 
 	void Context::endHorizontal()
@@ -808,6 +826,41 @@ namespace orbis
 		impl->cursorPosition = state.origin;
 		if (state.extent.x > 0.0f || state.extent.y > 0.0f)
 			advanceCursor(state.extent);
+	}
+
+	void Context::sameLine(float spacing) noexcept
+	{
+		if (impl->layoutStack.empty())
+			return;
+
+		Impl::LayoutState& layout = impl->layoutStack.back();
+		if (!layout.hasItem)
+			return;
+
+		if (layout.direction == Impl::LayoutDirection::vertical)
+		{
+			const float gap = spacing < 0.0f ? impl->itemSpacing.x : spacing;
+			impl->cursorPosition = {
+				layout.previousItemPosition.x + layout.previousItemSize.x + gap,
+				layout.lineTop
+			};
+		}
+		else
+		{
+			if (spacing < 0.0f)
+				return;
+			impl->cursorPosition.x = layout.previousItemPosition.x + layout.previousItemSize.x + spacing;
+		}
+	}
+
+	void Context::spacing() noexcept
+	{
+		advanceCursor({});
+	}
+
+	void Context::dummy(Vec2 size) noexcept
+	{
+		advanceCursor(size);
 	}
 
 	const DrawData& Context::drawData() const noexcept

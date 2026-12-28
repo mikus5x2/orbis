@@ -330,6 +330,9 @@ namespace orbis
 		void endVertical();
 		void beginHorizontal();
 		void endHorizontal();
+		void sameLine(float spacing = -1.0f) noexcept;
+		void spacing() noexcept;
+		void dummy(Vec2 size) noexcept;
 		const DrawData& drawData() const noexcept;
 		float scale() const noexcept;
 		void setScale(float value) noexcept;

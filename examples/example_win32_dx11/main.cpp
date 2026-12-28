@@ -408,22 +408,24 @@ int main()
 		if (ui.button({ 680.0f, 480.0f, 140.0f, 36.0f }, "toggle", bodyFont, fontAtlasTexture, theme))
 			toggled = !toggled;
 
-		ui.setContentRegion({ 700.0f, 100.0f, 500.0f, 300.0f });
+		ui.setContentRegion({ 1000.0f, 100.0f, 350.0f, 300.0f });
 		ui.setItemSpacing({ 8.0f, 6.0f });
-		auto layoutButton = [&](const char* label)
+		auto layoutButton = [&](const char* label, orbis::Vec2 size)
 		{
-			ui.button(orbis::Vec2{ 100.0f, 30.0f }, label, bodyFont, fontAtlasTexture, theme);
+			ui.button(size, label, bodyFont, fontAtlasTexture, theme);
 		};
-		layoutButton("A");
-		ui.beginHorizontal();
-		layoutButton("B");
-		layoutButton("C");
-		ui.endHorizontal();
-		layoutButton("D");
-		ui.pushPadding({ 10.0f, 10.0f });
-		layoutButton("E");
-		ui.popPadding();
-		layoutButton("F");
+		layoutButton("A", { 100.0f, 30.0f });
+		ui.sameLine();
+		layoutButton("B", { 100.0f, 50.0f });
+		ui.sameLine();
+		layoutButton("C", { 100.0f, 30.0f });
+		layoutButton("D", { 100.0f, 30.0f });
+		ui.spacing();
+		layoutButton("E", { 100.0f, 30.0f });
+		ui.dummy({ 0.0f, 20.0f });
+		layoutButton("F", { 100.0f, 30.0f });
+		ui.sameLine(20.0f);
+		layoutButton("G", { 100.0f, 30.0f });
 
 		ui.render();
 
