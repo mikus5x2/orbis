@@ -198,6 +198,7 @@ namespace orbis
 			bool windowLayout = false;
 			bool childLayout = false;
 			bool groupLayout = false;
+			bool columnLayout = false;
 			bool hasItem = false;
 		};
 
@@ -214,7 +215,18 @@ namespace orbis
 		enum class ContainerKind : std::uint8_t
 		{
 			window,
-			child
+			child,
+			columns
+		};
+
+		struct ColumnsState
+		{
+			int count = 0;
+			int index = 0;
+			float gap = 0.0f;
+			float width = 0.0f;
+			float tallest = 0.0f;
+			Vec2 origin;
 		};
 
 		struct ContainerState
@@ -226,11 +238,12 @@ namespace orbis
 			Id scrollId = 0;
 			float scrollY = 0.0f;
 			bool hovered = false;
+			ColumnsState columns;
 		};
 
 		LayoutState makeLayout(LayoutDirection direction, Vec2 origin, Vec2 padding = {},
 			Rect contentRegion = {}, bool paddingLayout = false, bool windowLayout = false,
-			bool childLayout = false, bool groupLayout = false) const noexcept
+			bool childLayout = false, bool groupLayout = false, bool columnLayout = false) const noexcept
 		{
 			LayoutState layout;
 			layout.direction = direction;
@@ -242,7 +255,25 @@ namespace orbis
 			layout.windowLayout = windowLayout;
 			layout.childLayout = childLayout;
 			layout.groupLayout = groupLayout;
+			layout.columnLayout = columnLayout;
 			return layout;
+		}
+
+		void alignCursorX(float itemWidth) noexcept
+		{
+			if (layoutStack.empty() || layoutStack.back().direction != LayoutDirection::vertical)
+				return;
+			if (alignmentStack.empty())
+				return;
+
+			const Align align = alignmentStack.back();
+			const float startX = std::max(cursorPosition.x, contentRegion.x);
+			const float available = std::max(0.0f, contentRegion.right() - startX);
+			const float remaining = std::max(0.0f, available - itemWidth);
+			const float offset = align == Align::center
+				? remaining * 0.5f
+				: align == Align::right ? remaining : 0.0f;
+			cursorPosition.x = startX + offset;
 		}
 
 		SavedState saveState() const noexcept
@@ -277,6 +308,7 @@ namespace orbis
 		Vec2 itemSpacing = Theme{}.spacing.itemSpacing;
 		std::vector<LayoutState> layoutStack;
 		std::vector<ContainerState> containerStack;
+		std::vector<Align> alignmentStack;
 		std::unordered_map<Id, float> scrollOffsets;
 		std::unordered_map<Id, Rect> windowRects;
 		Vec2 windowDragOffset;
@@ -415,6 +447,7 @@ namespace orbis
 		impl->padding = {};
 		impl->wheelConsumed = false;
 		impl->containerStack.clear();
+		impl->alignmentStack.clear();
 		impl->layoutStack.clear();
 		impl->layoutStack.push_back(impl->makeLayout(
 			Impl::LayoutDirection::vertical,
@@ -722,6 +755,7 @@ namespace orbis
 
 	bool Context::button(Vec2 size, std::string_view label, const Font& font, Texture texture, const Theme& theme)
 	{
+		impl->alignCursorX(size.x);
 		const Vec2 position = impl->cursorPosition;
 		const bool clicked = button({ position.x, position.y, size.x, size.y }, label, font, texture, theme);
 		advanceCursor(size);
@@ -845,7 +879,8 @@ namespace orbis
 			return;
 
 		const Impl::LayoutState state = impl->layoutStack.back();
-		if (!state.paddingLayout || state.windowLayout || state.childLayout || state.groupLayout)
+		if (!state.paddingLayout || state.windowLayout || state.childLayout || state.groupLayout ||
+			state.columnLayout)
 			return;
 
 		impl->layoutStack.pop_back();
@@ -929,7 +964,7 @@ namespace orbis
 
 		const Impl::LayoutState state = impl->layoutStack.back();
 		if (state.paddingLayout || state.windowLayout || state.childLayout || state.groupLayout ||
-			state.direction != Impl::LayoutDirection::vertical)
+			state.columnLayout || state.direction != Impl::LayoutDirection::vertical)
 			return;
 
 		finishVerticalLayout();
@@ -947,7 +982,7 @@ namespace orbis
 
 		const Impl::LayoutState state = impl->layoutStack.back();
 		if (state.paddingLayout || state.windowLayout || state.childLayout || state.groupLayout ||
-			state.direction != Impl::LayoutDirection::horizontal)
+			state.columnLayout || state.direction != Impl::LayoutDirection::horizontal)
 			return;
 
 		impl->layoutStack.pop_back();
@@ -1151,7 +1186,6 @@ namespace orbis
 
 	bool Context::beginChild(std::string_view id, Vec2 size)
 	{
-		const Vec2 origin = impl->cursorPosition;
 		Vec2 finalSize = size;
 		const Vec2 available = contentRegionAvail();
 		if (finalSize.x <= 0.0f)
@@ -1161,6 +1195,8 @@ namespace orbis
 		if (finalSize.x <= 0.0f || finalSize.y <= 0.0f)
 			return false;
 
+		impl->alignCursorX(finalSize.x);
+		const Vec2 origin = impl->cursorPosition;
 		const Theme& theme = impl->theme;
 		const Rect rect{ origin.x, origin.y, finalSize.x, finalSize.y };
 		fillRect(rect, theme.colors.child, theme.rounding.child);
@@ -1204,11 +1240,13 @@ namespace orbis
 
 	void Context::endChild()
 	{
-		if (impl->containerStack.empty() ||
-			impl->containerStack.back().kind != Impl::ContainerKind::child)
+		std::size_t index = impl->containerStack.size();
+		while (index > 0 && impl->containerStack[index - 1].kind == Impl::ContainerKind::columns)
+			--index;
+		if (index == 0 || impl->containerStack[index - 1].kind != Impl::ContainerKind::child)
 			return;
 
-		const Impl::ContainerState state = impl->containerStack.back();
+		const Impl::ContainerState state = impl->containerStack[index - 1];
 		const std::size_t rootIndex = state.saved.layoutStackSize;
 		const float contentHeight = rootIndex < impl->layoutStack.size()
 			? impl->layoutStack[rootIndex].extent.y
@@ -1224,7 +1262,7 @@ namespace orbis
 			impl->wheelConsumed = true;
 		}
 		impl->scrollOffsets[state.scrollId] = scrollY;
-		impl->containerStack.pop_back();
+		impl->containerStack.resize(index - 1);
 		impl->restoreState(state.saved);
 		advanceCursor({ state.rect.width, state.rect.height });
 		drawScrollIndicator(*this, state.contentRect, contentHeight, scrollY, maxScroll, impl->theme);
@@ -1253,6 +1291,116 @@ namespace orbis
 			return;
 
 		finishVerticalLayout();
+	}
+
+	void Context::startColumn(int index)
+	{
+		if (impl->containerStack.empty() ||
+			impl->containerStack.back().kind != Impl::ContainerKind::columns)
+			return;
+
+		const Impl::ContainerState& columns = impl->containerStack.back();
+		const float x = columns.columns.origin.x +
+			static_cast<float>(index) * (columns.columns.width + columns.columns.gap);
+		const Rect region{
+			x,
+			columns.saved.contentRegion.y,
+			columns.columns.width,
+			columns.saved.contentRegion.height
+		};
+		impl->contentRegion = region;
+		impl->padding = columns.saved.padding;
+		impl->cursorPosition = { x, columns.columns.origin.y };
+		pushClipRect(region);
+		impl->layoutStack.push_back(impl->makeLayout(
+			Impl::LayoutDirection::vertical,
+			impl->cursorPosition,
+			{},
+			region,
+			false,
+			false,
+			false,
+			false,
+			true));
+	}
+
+	bool Context::beginColumns(int count, float gap)
+	{
+		if (count < 1)
+			return false;
+
+		const float resolvedGap = gap < 0.0f ? impl->itemSpacing.x : gap;
+		const float columnWidth =
+			(contentRegionAvail().x - resolvedGap * static_cast<float>(count - 1)) /
+			static_cast<float>(count);
+		if (columnWidth <= 0.0f)
+			return false;
+
+		Impl::ContainerState state;
+		state.kind = Impl::ContainerKind::columns;
+		state.saved = impl->saveState();
+		state.scrollY = impl->activeScrollY();
+		state.columns.count = count;
+		state.columns.index = 0;
+		state.columns.gap = resolvedGap;
+		state.columns.width = columnWidth;
+		state.columns.origin = impl->cursorPosition;
+		impl->containerStack.push_back(state);
+		startColumn(0);
+		return true;
+	}
+
+	void Context::nextColumn()
+	{
+		if (impl->containerStack.empty() ||
+			impl->containerStack.back().kind != Impl::ContainerKind::columns)
+			return;
+
+		Impl::ContainerState& columns = impl->containerStack.back();
+		if (columns.columns.index >= columns.columns.count - 1)
+			return;
+
+		const std::size_t rootIndex = columns.saved.layoutStackSize;
+		const float columnHeight = rootIndex < impl->layoutStack.size()
+			? impl->layoutStack[rootIndex].extent.y
+			: 0.0f;
+		columns.columns.tallest = std::max(columns.columns.tallest, columnHeight);
+		++columns.columns.index;
+		impl->layoutStack.resize(columns.saved.layoutStackSize);
+		impl->clipStack.resize(columns.saved.clipStackSize);
+		impl->idStack.resize(columns.saved.idStackSize);
+		startColumn(columns.columns.index);
+	}
+
+	void Context::endColumns()
+	{
+		if (impl->containerStack.empty() ||
+			impl->containerStack.back().kind != Impl::ContainerKind::columns)
+			return;
+
+		const Impl::ContainerState state = impl->containerStack.back();
+		const std::size_t rootIndex = state.saved.layoutStackSize;
+		const float columnHeight = rootIndex < impl->layoutStack.size()
+			? impl->layoutStack[rootIndex].extent.y
+			: 0.0f;
+		const float tallest = std::max(state.columns.tallest, columnHeight);
+		const float totalWidth =
+			state.columns.width * static_cast<float>(state.columns.count) +
+			state.columns.gap * static_cast<float>(state.columns.count - 1);
+		impl->containerStack.pop_back();
+		impl->restoreState(state.saved);
+		advanceCursor({ totalWidth, tallest });
+	}
+
+	void Context::pushAlignment(Align align)
+	{
+		impl->alignmentStack.push_back(align);
+	}
+
+	void Context::popAlignment()
+	{
+		if (!impl->alignmentStack.empty())
+			impl->alignmentStack.pop_back();
 	}
 
 	const DrawData& Context::drawData() const noexcept

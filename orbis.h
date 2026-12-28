@@ -152,6 +152,13 @@ namespace orbis
 		return static_cast<KeyMods>(static_cast<std::uint8_t>(a) & static_cast<std::uint8_t>(b));
 	}
 
+	enum class Align : std::uint8_t
+	{
+		left,
+		center,
+		right
+	};
+
 	enum class Cursor : std::uint8_t
 	{
 		arrow,
@@ -343,6 +350,11 @@ namespace orbis
 		void endChild();
 		void beginGroup();
 		void endGroup();
+		bool beginColumns(int count, float gap = -1.0f);
+		void nextColumn();
+		void endColumns();
+		void pushAlignment(Align align);
+		void popAlignment();
 		const DrawData& drawData() const noexcept;
 		float scale() const noexcept;
 		void setScale(float value) noexcept;
@@ -396,5 +408,6 @@ namespace orbis
 		struct Impl;
 		std::unique_ptr<Impl> impl;
 		void finishVerticalLayout();
+		void startColumn(int index);
 	};
 }
