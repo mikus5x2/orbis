@@ -122,7 +122,7 @@ namespace
 		return "assets\\fonts\\lucide.ttf";
 	}
 
-	void showDemoWindow(orbis::Context& ui, const orbis::Font& font, orbis::Texture atlas)
+	void showDemoWindow(orbis::Context& ui)
 	{
 		static int clicks = 0;
 		const orbis::Id popupId = ui.id("demo popup");
@@ -130,13 +130,16 @@ namespace
 		if (!ui.beginWindow("orbis demo", { 60.0f, 60.0f, 360.0f, 300.0f }))
 			return;
 
+		ui.text("Text and labels");
+		ui.label("Renderer", "Direct3D 11");
+		ui.label("Click the button to update the counter.");
+
 		if (ui.button(orbis::Vec2{ 140.0f, 32.0f }, "click me!"))
 			++clicks;
 
 		char label[32]{};
-		std::snprintf(label, sizeof(label), "clicks: %d", clicks);
-		ui.text(ui.cursorPosition(), label, font, atlas, orbis::Color::hex(0xFFFFFF));
-		ui.dummy({ 0.0f, 24.0f });
+		std::snprintf(label, sizeof(label), "%d", clicks);
+		ui.label("Clicks", label);
 
 		if (ui.button(orbis::Vec2{ 140.0f, 32.0f }, "open popup"))
 			ui.openPopup(popupId);
@@ -245,7 +248,7 @@ int main()
 		}
 
 		ui.newFrame();
-		showDemoWindow(ui, atlas.fonts[0], atlasTexture);
+		showDemoWindow(ui);
 		ui.render();
 
 		deviceContext->OMSetRenderTargets(1, renderTarget.GetAddressOf(), nullptr);

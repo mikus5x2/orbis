@@ -1182,6 +1182,52 @@ namespace orbis
 		}, texture.id);
 	}
 
+	void Context::text(std::string_view value)
+	{
+		text(value, impl->theme.colors.text);
+	}
+
+	void Context::text(std::string_view value, Color color)
+	{
+		if (value.empty() || !impl->hasFont)
+			return;
+
+		const Vec2 size = measureText(value);
+		impl->alignCursorX(size.x);
+		text(impl->cursorPosition, value, impl->font, impl->texture, color);
+		advanceCursor(size);
+	}
+
+	void Context::label(std::string_view caption)
+	{
+		text(caption, impl->theme.colors.textDisabled);
+	}
+
+	void Context::label(std::string_view caption, std::string_view value)
+	{
+		if (caption.empty())
+			return text(value);
+		if (value.empty())
+			return label(caption);
+		if (!impl->hasFont)
+			return;
+
+		const Vec2 captionSize = measureText(caption);
+		const Vec2 valueSize = measureText(value);
+		const float offset = captionSize.x + impl->itemSpacing.x;
+		const Vec2 size{ offset + valueSize.x, std::max(captionSize.y, valueSize.y) };
+		impl->alignCursorX(size.x);
+		const Vec2 position = impl->cursorPosition;
+		text(position, caption, impl->font, impl->texture, impl->theme.colors.textDisabled);
+		text({ position.x + offset, position.y }, value, impl->font, impl->texture, impl->theme.colors.text);
+		advanceCursor(size);
+	}
+
+	Vec2 Context::measureText(std::string_view value) const noexcept
+	{
+		return measureText(value, impl->font);
+	}
+
 	bool Context::button(Rect rect, std::string_view label, const Font& font, Texture texture, const Theme& theme)
 	{
 		const Id buttonId = id(label);

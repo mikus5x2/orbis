@@ -352,6 +352,11 @@ namespace orbis
 		void image(Rect rect, Texture texture, Color tint = { 1.0f, 1.0f, 1.0f, 1.0f });
 		void text(Vec2 position, std::string_view text, const Font& font, Texture texture,
 			Color color = { 1.0f, 1.0f, 1.0f, 1.0f });
+		void text(std::string_view value);
+		void text(std::string_view value, Color color);
+		void label(std::string_view caption);
+		void label(std::string_view caption, std::string_view value);
+		Vec2 measureText(std::string_view value) const noexcept;
 		bool button(Rect rect, std::string_view label, const Font& font, Texture texture, const Theme& theme);
 		bool button(Vec2 size, std::string_view label, const Font& font, Texture texture, const Theme& theme);
 		bool button(Vec2 size, std::string_view label);
