@@ -230,7 +230,6 @@ namespace orbis::detail
 			const auto base = static_cast<std::uint32_t>(data.vertices.size());
 			addVertex(data, center, whiteUv, colorAt(center));
 
-			// Share the opaque contour between the fill fan and its AA strip.
 			for (int i = 0; i < count; ++i)
 			{
 				const auto color = colorAt(contour[i]);

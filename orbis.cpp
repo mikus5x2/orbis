@@ -92,7 +92,6 @@ namespace orbis
 
 		const Glyph* findGlyph(const Font& font, std::uint32_t codepoint) noexcept
 		{
-			// The default atlas starts with printable ASCII. Custom ranges may be sparse.
 			const auto index = codepoint - 32u;
 			if (index < 95 && index < font.glyphs.size() && font.glyphs[index].codepoint == codepoint)
 				return &font.glyphs[index];
@@ -600,7 +599,6 @@ namespace orbis
 			return drawListActive ? Rect{ 0.0f, 0.0f, displaySize.x, displaySize.y } : currentClip();
 		}
 
-		// Allow for pixel snapping, AA fringes and outward-rounded DX11 scissors.
 		static bool visible(Rect bounds, Rect clip, float margin = 2.0f) noexcept
 		{
 			return bounds.right() + margin > clip.x && bounds.x - margin < clip.right() &&
@@ -772,7 +770,6 @@ namespace orbis
 
 	void Context::render()
 	{
-		// Commands reference the shared index buffer in submission order.
 		auto& commands = impl->data.commands;
 		commands.clear();
 		for (auto& layer : impl->layers)
