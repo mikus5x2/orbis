@@ -211,6 +211,7 @@ namespace orbis
 		Vec2 offset;
 		Vec2 size;
 		float advance = 0.0f;
+		Vec2 inkCenterOffset;
 	};
 
 	struct Font
@@ -360,6 +361,10 @@ namespace orbis
 		bool button(Rect rect, std::string_view label, const Font& font, Texture texture, const Theme& theme);
 		bool button(Vec2 size, std::string_view label, const Font& font, Texture texture, const Theme& theme);
 		bool button(Vec2 size, std::string_view label);
+		bool button(std::string_view label);
+		bool iconButton(Vec2 size, std::string_view key, std::uint32_t icon);
+		bool iconButton(std::string_view key, std::uint32_t icon);
+		void setIconFont(const Font& font, Texture texture);
 		Vec2 measureText(std::string_view text, const Font& font) const noexcept;
 		void setAtlas(Texture texture, Vec2 whiteUv);
 		void setFont(const Font& font, Texture texture);
@@ -466,6 +471,9 @@ namespace orbis
 		std::unique_ptr<Impl> impl;
 		void beginDrawList(Layer layer) noexcept;
 		void endDrawList() noexcept;
+		bool buttonFrame(Rect rect, std::string_view key, const Theme& theme, bool& clicked);
+		bool textButton(Rect rect, std::string_view label, const Font& font, Texture texture,
+			const Theme& theme, const Vec2* measured);
 		void finishVerticalLayout();
 		void startColumn(int index);
 	};

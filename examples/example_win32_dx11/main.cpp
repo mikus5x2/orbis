@@ -130,18 +130,23 @@ namespace
 		if (!ui.beginWindow("orbis demo", { 60.0f, 60.0f, 360.0f, 300.0f }))
 			return;
 
-		ui.text("Text and labels");
+		ui.text("Buttons and icons");
 		ui.label("Renderer", "Direct3D 11");
-		ui.label("Click the button to update the counter.");
 
-		if (ui.button(orbis::Vec2{ 140.0f, 32.0f }, "click me!"))
+		ui.beginHorizontal();
+		if (ui.iconButton("decrement", lucide::kMinus))
+			--clicks;
+		if (ui.iconButton("increment", lucide::kPlus))
 			++clicks;
+		if (ui.iconButton("reset", lucide::kRotateCcw))
+			clicks = 0;
+		ui.endHorizontal();
 
 		char label[32]{};
 		std::snprintf(label, sizeof(label), "%d", clicks);
-		ui.label("Clicks", label);
+		ui.label("Counter", label);
 
-		if (ui.button(orbis::Vec2{ 140.0f, 32.0f }, "open popup"))
+		if (ui.button("Open popup"))
 			ui.openPopup(popupId);
 
 		if (ui.beginPopup(popupId, { 200.0f, 80.0f }))
@@ -173,6 +178,9 @@ int main()
 
 	const std::string iconPath = findIconFont();
 	const std::vector<std::uint32_t> icons = {
+		lucide::kMinus,
+		lucide::kPlus,
+		lucide::kRotateCcw,
 		lucide::kHouse,
 		lucide::kPalette,
 		lucide::kLayoutGrid,
@@ -183,7 +191,7 @@ int main()
 	};
 	const std::vector<orbis::FontSource> fontSources = {
 		{ "C:\\Windows\\Fonts\\Verdana.ttf", 16.0f },
-		{ iconPath.c_str(), 32.0f, icons }
+		{ iconPath.c_str(), 18.0f, icons }
 	};
 
 	orbis::FontAtlas atlas;
@@ -245,6 +253,7 @@ int main()
 			atlasScale = ui.scale();
 			ui.setAtlas(atlasTexture, atlas.whiteUv);
 			ui.setFont(atlas.fonts[0], atlasTexture);
+			ui.setIconFont(atlas.fonts[1], atlasTexture);
 		}
 
 		ui.newFrame();

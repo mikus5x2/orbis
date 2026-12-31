@@ -417,6 +417,8 @@ namespace orbis
 		}
 
 		Font font;
+		Font iconFont;
+		Texture iconTexture{};
 		Texture texture;
 		bool hasFont = false;
 		Theme theme;
@@ -1230,8 +1232,20 @@ namespace orbis
 
 	bool Context::button(Rect rect, std::string_view label, const Font& font, Texture texture, const Theme& theme)
 	{
-		const Id buttonId = id(label);
-		const bool hovered = hitTest(rect) && (activeId() == 0 || activeId() == buttonId);
+		return textButton(rect, label, font, texture, theme, nullptr);
+	}
+
+	bool Context::buttonFrame(Rect rect, std::string_view key, const Theme& theme, bool& clicked)
+	{
+		clicked = false;
+		const Rect clip = impl->currentClip();
+		const bool visible = rect.width > 0 && rect.height > 0 && clip.width > 0 && clip.height > 0 &&
+			Impl::visible(impl->toPixels(rect), clip);
+		if (!visible && !impl->activeId)
+			return false;
+
+		const Id buttonId = id(key);
+		const bool hovered = visible && hitTest(rect) && (activeId() == 0 || activeId() == buttonId);
 
 		if (hovered)
 		{
@@ -1245,23 +1259,40 @@ namespace orbis
 		if (impl->activeId == buttonId)
 			impl->activeIdSeen = true;
 
-		bool clicked = false;
 		if (activeId() == buttonId && mouseButtonReleased(MouseButton::left))
 		{
 			clicked = hovered;
 			releaseMouseCapture(buttonId);
 		}
 
+		if (!visible)
+			return false;
+
 		const Color background = activeId() == buttonId
 			? theme.colors.buttonActive
 			: hovered ? theme.colors.buttonHovered : theme.colors.button;
 		fillRect(rect, background, theme.rounding.frame);
 
-		const Vec2 textSize = measureText(label, font);
+		return true;
+	}
+
+	bool Context::textButton(Rect rect, std::string_view label, const Font& font, Texture texture,
+		const Theme& theme, const Vec2* measured)
+	{
+		bool clicked;
+		if (!buttonFrame(rect, label, theme, clicked))
+			return clicked;
+
+		const Vec2 textSize = measured ? *measured : measureText(label, font);
+		const bool overflow = textSize.x > rect.width || textSize.y > rect.height;
+		if (overflow)
+			pushClipRect(rect);
 		text({
 			rect.x + (rect.width - textSize.x) * 0.5f,
 			rect.y + (rect.height - textSize.y) * 0.5f
 		}, label, font, texture, theme.colors.text);
+		if (overflow)
+			popClipRect();
 
 		return clicked;
 	}
@@ -1278,6 +1309,62 @@ namespace orbis
 	bool Context::button(Vec2 size, std::string_view label)
 	{
 		return button(size, label, impl->font, impl->texture, impl->theme);
+	}
+
+	bool Context::button(std::string_view label)
+	{
+		if (!impl->hasFont || label.empty())
+			return false;
+
+		const Vec2 measured = measureText(label);
+		const Vec2 size = measured + impl->theme.spacing.framePadding * 2.0f;
+		impl->alignCursorX(size.x);
+		const Vec2 position = impl->cursorPosition;
+		const bool clicked = textButton({ position.x, position.y, size.x, size.y }, label,
+			impl->font, impl->texture, impl->theme, &measured);
+		advanceCursor(size);
+		return clicked;
+	}
+
+	void Context::setIconFont(const Font& font, Texture texture)
+	{
+		impl->iconFont = font;
+		impl->iconTexture = texture;
+	}
+
+	bool Context::iconButton(Vec2 size, std::string_view key, std::uint32_t icon)
+	{
+		impl->alignCursorX(size.x);
+		const Rect rect{ impl->cursorPosition.x, impl->cursorPosition.y, size.x, size.y };
+		advanceCursor(size);
+		if (!impl->iconTexture.id)
+			return false;
+		const Glyph* glyph = findGlyph(impl->iconFont, icon);
+		if (!glyph || glyph->size.x <= 0 || glyph->size.y <= 0)
+			return false;
+
+		bool clicked;
+		if (!buttonFrame(rect, key, impl->theme, clicked))
+			return clicked;
+
+		const float fit = std::min({ 1.0f, size.x / glyph->size.x, size.y / glyph->size.y });
+		const Vec2 extent = glyph->size * fit;
+		const Vec2 offset = (size - extent) * 0.5f - glyph->inkCenterOffset * fit;
+		const Rect quad = impl->toPixels(Rect{
+			rect.x + offset.x, rect.y + offset.y,
+			extent.x, extent.y });
+		impl->submit([&](DrawData& data)
+		{
+			detail::addTexturedQuad(data, quad, glyph->uv, impl->theme.colors.text.packed());
+		}, impl->iconTexture.id);
+		return clicked;
+	}
+
+	bool Context::iconButton(std::string_view key, std::uint32_t icon)
+	{
+		const float side = std::max(impl->font.lineHeight, impl->iconFont.size)
+			+ impl->theme.spacing.framePadding.y * 2.0f;
+		return iconButton({ side, side }, key, icon);
 	}
 
 	Vec2 Context::measureText(std::string_view text, const Font& font) const noexcept

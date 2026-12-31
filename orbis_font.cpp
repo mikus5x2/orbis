@@ -44,6 +44,33 @@ namespace orbis
 		constexpr int kMinAtlasSize = 256;
 		constexpr int kMaxAtlasSize = 4096;
 
+		Vec2 inkCenterOffset(const stbtt_packedchar& glyph, const unsigned char* bitmap, int stride, float scale)
+		{
+			int left = glyph.x1;
+			int top = glyph.y1;
+			int right = glyph.x0;
+			int bottom = glyph.y0;
+			for (int y = glyph.y0; y < glyph.y1; ++y)
+			{
+				const auto* row = bitmap + y * stride;
+				for (int x = glyph.x0; x < glyph.x1; ++x)
+				{
+					if (row[x] == 0)
+						continue;
+					left = std::min(left, x);
+					right = std::max(right, x + 1);
+					top = std::min(top, y);
+					bottom = y + 1;
+				}
+			}
+
+			const float halfPixel = 0.5f / (scale * kOversample);
+			return {
+				(left + right - glyph.x0 - glyph.x1) * halfPixel,
+				(top + bottom - glyph.y0 - glyph.y1) * halfPixel
+			};
+		}
+
 		bool prepareFont(FontBuild& build, const FontSource& source, float scale)
 		{
 			if (!source.path || source.size <= 0.0f)
@@ -185,6 +212,7 @@ namespace orbis
 					(packedChar.yoff2 - packedChar.yoff) * invScale
 				};
 				glyph.advance = packedChar.xadvance * invScale;
+				glyph.inkCenterOffset = inkCenterOffset(packedChar, bitmap.data(), atlasSize, scale);
 				font.glyphs.push_back(glyph);
 			}
 			std::sort(font.glyphs.begin(), font.glyphs.end(),
