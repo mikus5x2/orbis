@@ -364,6 +364,8 @@ namespace orbis
 		bool button(std::string_view label);
 		bool iconButton(Vec2 size, std::string_view key, std::uint32_t icon);
 		bool iconButton(std::string_view key, std::uint32_t icon);
+		bool checkbox(std::string_view label, bool& value);
+		bool toggle(std::string_view label, bool& value);
 		void setIconFont(const Font& font, Texture texture);
 		Vec2 measureText(std::string_view text, const Font& font) const noexcept;
 		void setAtlas(Texture texture, Vec2 whiteUv);
@@ -471,6 +473,16 @@ namespace orbis
 		std::unique_ptr<Impl> impl;
 		void beginDrawList(Layer layer) noexcept;
 		void endDrawList() noexcept;
+		struct ButtonState
+		{
+			bool visible = false;
+			bool hovered = false;
+			bool held = false;
+			bool clicked = false;
+		};
+
+		ButtonState buttonBehavior(Rect rect, std::string_view key);
+		bool booleanControl(std::string_view label, bool& value, bool isSwitch);
 		bool buttonFrame(Rect rect, std::string_view key, const Theme& theme, bool& clicked);
 		bool textButton(Rect rect, std::string_view label, const Font& font, Texture texture,
 			const Theme& theme, const Vec2* measured);

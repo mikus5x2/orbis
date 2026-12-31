@@ -1235,14 +1235,14 @@ namespace orbis
 		return textButton(rect, label, font, texture, theme, nullptr);
 	}
 
-	bool Context::buttonFrame(Rect rect, std::string_view key, const Theme& theme, bool& clicked)
+	Context::ButtonState Context::buttonBehavior(Rect rect, std::string_view key)
 	{
-		clicked = false;
+		bool clicked = false;
 		const Rect clip = impl->currentClip();
 		const bool visible = rect.width > 0 && rect.height > 0 && clip.width > 0 && clip.height > 0 &&
 			Impl::visible(impl->toPixels(rect), clip);
 		if (!visible && !impl->activeId)
-			return false;
+			return {};
 
 		const Id buttonId = id(key);
 		const bool hovered = visible && hitTest(rect) && (activeId() == 0 || activeId() == buttonId);
@@ -1265,12 +1265,19 @@ namespace orbis
 			releaseMouseCapture(buttonId);
 		}
 
-		if (!visible)
+		return { visible, hovered, activeId() == buttonId, clicked };
+	}
+
+	bool Context::buttonFrame(Rect rect, std::string_view key, const Theme& theme, bool& clicked)
+	{
+		const ButtonState state = buttonBehavior(rect, key);
+		clicked = state.clicked;
+		if (!state.visible)
 			return false;
 
-		const Color background = activeId() == buttonId
+		const Color background = state.held
 			? theme.colors.buttonActive
-			: hovered ? theme.colors.buttonHovered : theme.colors.button;
+			: state.hovered ? theme.colors.buttonHovered : theme.colors.button;
 		fillRect(rect, background, theme.rounding.frame);
 
 		return true;
@@ -1365,6 +1372,65 @@ namespace orbis
 		const float side = std::max(impl->font.lineHeight, impl->iconFont.size)
 			+ impl->theme.spacing.framePadding.y * 2.0f;
 		return iconButton({ side, side }, key, icon);
+	}
+
+	bool Context::checkbox(std::string_view label, bool& value)
+	{
+		return booleanControl(label, value, false);
+	}
+
+	bool Context::toggle(std::string_view label, bool& value)
+	{
+		return booleanControl(label, value, true);
+	}
+
+	bool Context::booleanControl(std::string_view label, bool& value, bool isSwitch)
+	{
+		const Vec2 caption = measureText(label);
+		const float height = std::max(16.0f, impl->font.lineHeight);
+		const float width = isSwitch ? height * 1.8f : height;
+		const float offset = width + (label.empty() ? 0.0f : impl->itemSpacing.x);
+		const Vec2 size{ offset + caption.x, std::max(height, caption.y) };
+		impl->alignCursorX(size.x);
+		const Vec2 origin = impl->cursorPosition;
+		const ButtonState state = buttonBehavior({ origin.x, origin.y, size.x, size.y }, label);
+		advanceCursor(size);
+		if (!state.visible)
+			return false;
+		if (state.clicked)
+			value = !value;
+
+		const auto& colors = impl->theme.colors;
+		const float radius = height * 0.5f;
+		const float centerY = origin.y + size.y * 0.5f;
+		const Rect frame{ origin.x, centerY - radius, width, height };
+		const float rounding = isSwitch ? radius : std::min(radius, impl->theme.rounding.frame);
+		Color background = value ? colors.accent : colors.border;
+		if (state.held || state.hovered)
+		{
+			const Color target = state.held ? colors.buttonActive : colors.text;
+			const float amount = state.held ? 0.45f : 0.15f;
+			background.r += (target.r - background.r) * amount;
+			background.g += (target.g - background.g) * amount;
+			background.b += (target.b - background.b) * amount;
+		}
+		fillRect(frame, background, rounding);
+
+		if (isSwitch)
+		{
+			const float centerX = value ? frame.right() - radius : frame.x + radius;
+			fillCircle({ centerX, centerY }, radius * 0.72f, colors.text);
+		}
+		else if (value)
+		{
+			const float thickness = height * 0.12f;
+			const Vec2 joint{ frame.x + width * 0.42f, frame.y + height * 0.70f };
+			line({ frame.x + width * 0.21f, centerY }, joint, colors.text, thickness);
+			line(joint, { frame.x + width * 0.80f, frame.y + height * 0.30f }, colors.text, thickness);
+		}
+
+		text({ origin.x + offset, centerY - caption.y * 0.5f }, label, impl->font, impl->texture, colors.text);
+		return state.clicked;
 	}
 
 	Vec2 Context::measureText(std::string_view text, const Font& font) const noexcept

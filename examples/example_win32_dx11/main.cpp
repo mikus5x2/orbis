@@ -125,16 +125,21 @@ namespace
 	void showDemoWindow(orbis::Context& ui)
 	{
 		static int clicks = 0;
+		static bool showCounter = true;
+		static bool allowNegative = false;
 		const orbis::Id popupId = ui.id("demo popup");
 
-		if (!ui.beginWindow("orbis demo", { 60.0f, 60.0f, 360.0f, 300.0f }))
+		if (!ui.beginWindow("orbis demo", { 60.0f, 60.0f, 360.0f, 360.0f }))
 			return;
 
-		ui.text("Buttons and icons");
-		ui.label("Renderer", "Direct3D 11");
+		ui.label("renderer", "d3d11");
+
+		ui.checkbox("show counter", showCounter);
+		if (ui.toggle("allow negative values", allowNegative) && !allowNegative && clicks < 0)
+			clicks = 0;
 
 		ui.beginHorizontal();
-		if (ui.iconButton("decrement", lucide::kMinus))
+		if (ui.iconButton("decrement", lucide::kMinus) && (allowNegative || clicks > 0))
 			--clicks;
 		if (ui.iconButton("increment", lucide::kPlus))
 			++clicks;
@@ -142,18 +147,11 @@ namespace
 			clicks = 0;
 		ui.endHorizontal();
 
-		char label[32]{};
-		std::snprintf(label, sizeof(label), "%d", clicks);
-		ui.label("Counter", label);
-
-		if (ui.button("Open popup"))
-			ui.openPopup(popupId);
-
-		if (ui.beginPopup(popupId, { 200.0f, 80.0f }))
+		if (showCounter)
 		{
-			if (ui.button(orbis::Vec2{ 140.0f, 32.0f }, "close"))
-				ui.closeCurrentPopup();
-			ui.endPopup();
+			char label[32]{};
+			std::snprintf(label, sizeof(label), "%d", clicks);
+			ui.label("counter", label);
 		}
 
 		ui.endWindow();
