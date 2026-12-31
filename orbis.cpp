@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
+#include <type_traits>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -1431,6 +1433,120 @@ namespace orbis
 
 		text({ origin.x + offset, centerY - caption.y * 0.5f }, label, impl->font, impl->texture, colors.text);
 		return state.clicked;
+	}
+
+	template <typename T>
+	bool Context::slider(std::string_view label, T& value, T minValue, T maxValue,
+		std::string_view suffix, int precision)
+	{
+		const float width = contentRegionAvail().x;
+		const float lineHeight = std::max(1.0f, impl->font.lineHeight);
+		const Vec2 origin = impl->cursorPosition;
+		const Rect row{ origin.x, origin.y, width, lineHeight + 24.0f };
+		const Rect trackHit{ origin.x, row.bottom() - 20.0f, width, 20.0f };
+		advanceCursor({ width, row.height });
+
+		const Rect clip = impl->currentClip();
+		const bool visible = width > 0 && clip.width > 0 && clip.height > 0 &&
+			Impl::visible(impl->toPixels(row), clip);
+		if (!visible && !impl->activeId)
+			return false;
+
+		const Id sliderId = id(label);
+		const bool enabled = width > 12.0f && minValue < maxValue &&
+			std::isfinite(minValue) && std::isfinite(maxValue);
+		const bool hovered = enabled && visible && !impl->activeId && hitTest(trackHit);
+		if (hovered)
+		{
+			setHoveredId(sliderId);
+			setWantCaptureMouse(true);
+			setMouseCursor(Cursor::hand);
+			if (mouseButtonPressed(MouseButton::left))
+				captureMouse(sliderId);
+		}
+
+		const float start = origin.x + 6.0f;
+		const float travel = width - 12.0f;
+		const double range = static_cast<double>(maxValue) - minValue;
+		bool changed = false;
+		if (impl->activeId == sliderId)
+		{
+			impl->activeIdSeen = true;
+			setWantCaptureMouse(true);
+			setMouseCursor(Cursor::hand);
+			if (enabled && visible)
+			{
+				const double t = std::clamp(static_cast<double>(mousePosition().x - start) / travel, 0.0, 1.0);
+				double next = std::lerp(static_cast<double>(minValue), static_cast<double>(maxValue), t);
+				if constexpr (std::is_integral_v<T>)
+					next = std::round(next);
+				const T result = static_cast<T>(next);
+				changed = result != value;
+				value = result;
+			}
+			if (!enabled || mouseButtonReleased(MouseButton::left) || !mouseButtonDown(MouseButton::left))
+				releaseMouseCapture(sliderId);
+		}
+		if (!visible)
+			return changed;
+
+		const auto& colors = impl->theme.colors;
+		const Font& font = impl->font;
+		const Texture texture = impl->texture;
+		char buffer[64];
+		std::to_chars_result formatted;
+		if constexpr (std::is_integral_v<T>)
+			formatted = std::to_chars(buffer, buffer + sizeof(buffer), value);
+		else
+			formatted = std::to_chars(buffer, buffer + sizeof(buffer), value,
+				std::chars_format::fixed, std::clamp(precision, 0, 9));
+		const std::string_view number(buffer, static_cast<std::size_t>(formatted.ptr - buffer));
+		const float suffixX = row.right() - measureText(suffix).x;
+		const float numberX = suffixX - measureText(number).x;
+		const float labelWidth = numberX - origin.x - impl->itemSpacing.x;
+		if (labelWidth > 0)
+		{
+			const bool overflow = measureText(label).x > labelWidth;
+			if (overflow)
+				pushClipRect({ origin.x, origin.y, labelWidth, lineHeight });
+			text(origin, label, font, texture, colors.text);
+			if (overflow)
+				popClipRect();
+		}
+		if (numberX < origin.x)
+			pushClipRect(row);
+		text({ numberX, origin.y }, number, font, texture, colors.textDisabled);
+		if (!suffix.empty())
+			text({ suffixX, origin.y }, suffix, font, texture, colors.textDisabled);
+		if (numberX < origin.x)
+			popClipRect();
+
+		if (travel <= 0.0f)
+			return changed;
+		const float ratio = enabled && std::isfinite(value)
+			? static_cast<float>(std::clamp((static_cast<double>(value) - minValue) / range, 0.0, 1.0))
+			: 0.0f;
+		const float thumbX = start + travel * ratio;
+		const float centerY = trackHit.y + 10.0f;
+		const float split = ratio <= 0.0f ? origin.x : ratio >= 1.0f ? row.right() : thumbX;
+		if (ratio < 1.0f)
+			fillRect({ split, centerY - 2.0f, row.right() - split, 4.0f }, colors.border, 2.0f);
+		if (ratio > 0.0f)
+			fillRect({ origin.x, centerY - 2.0f, split - origin.x, 4.0f }, colors.accent, 2.0f);
+		fillCircle({ thumbX, centerY }, 6.0f, colors.text);
+		return changed;
+	}
+
+	bool Context::sliderInt(std::string_view label, int& value, int minValue, int maxValue,
+		std::string_view suffix)
+	{
+		return slider(label, value, minValue, maxValue, suffix, 0);
+	}
+
+	bool Context::sliderFloat(std::string_view label, float& value, float minValue, float maxValue,
+		std::string_view suffix, int precision)
+	{
+		return slider(label, value, minValue, maxValue, suffix, precision);
 	}
 
 	Vec2 Context::measureText(std::string_view text, const Font& font) const noexcept

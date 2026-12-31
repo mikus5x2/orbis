@@ -366,6 +366,10 @@ namespace orbis
 		bool iconButton(std::string_view key, std::uint32_t icon);
 		bool checkbox(std::string_view label, bool& value);
 		bool toggle(std::string_view label, bool& value);
+		bool sliderInt(std::string_view label, int& value, int minValue, int maxValue,
+			std::string_view suffix = {});
+		bool sliderFloat(std::string_view label, float& value, float minValue, float maxValue,
+			std::string_view suffix = {}, int precision = 2);
 		void setIconFont(const Font& font, Texture texture);
 		Vec2 measureText(std::string_view text, const Font& font) const noexcept;
 		void setAtlas(Texture texture, Vec2 whiteUv);
@@ -482,6 +486,9 @@ namespace orbis
 		};
 
 		ButtonState buttonBehavior(Rect rect, std::string_view key);
+		template <typename T>
+		bool slider(std::string_view label, T& value, T minValue, T maxValue,
+			std::string_view suffix, int precision);
 		bool booleanControl(std::string_view label, bool& value, bool isSwitch);
 		bool buttonFrame(Rect rect, std::string_view key, const Theme& theme, bool& clicked);
 		bool textButton(Rect rect, std::string_view label, const Font& font, Texture texture,

@@ -125,9 +125,10 @@ namespace
 	void showDemoWindow(orbis::Context& ui)
 	{
 		static int clicks = 0;
+		static int opacity = 50;
+		static float spacing = 6.0f;
 		static bool showCounter = true;
 		static bool allowNegative = false;
-		const orbis::Id popupId = ui.id("demo popup");
 
 		if (!ui.beginWindow("orbis demo", { 60.0f, 60.0f, 360.0f, 360.0f }))
 			return;
@@ -137,6 +138,9 @@ namespace
 		ui.checkbox("show counter", showCounter);
 		if (ui.toggle("allow negative values", allowNegative) && !allowNegative && clicks < 0)
 			clicks = 0;
+
+		ui.sliderInt("opacity", opacity, 0, 100, "%");
+		ui.sliderFloat("spacing", spacing, 0.0f, 16.0f, " px", 1);
 
 		ui.beginHorizontal();
 		if (ui.iconButton("decrement", lucide::kMinus) && (allowNegative || clicks > 0))
