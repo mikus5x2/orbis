@@ -125,6 +125,6 @@ namespace orbis
 		std::vector<DrawCommand> batches;
 		Vec2 projectionSize{};
 		UINT vertexCapacity = 0;
-		UINT indexCapacity = 0;
+		UINT indexCapacityBytes = 0;
 	};
 }

@@ -247,6 +247,8 @@ namespace orbis::detail
 			const float width = std::max(thickness, kAaSize);
 			const float innerOpaqueInset = std::clamp(width - half, 0.0f, maxInset);
 			const float innerFeatherInset = std::clamp(width + half, 0.0f, maxInset);
+			const bool thin = innerOpaqueInset == half;
+			const Index lanes = thin ? 3 : 4;
 			const CornerTable& table = cornerTable(cornerSegments);
 
 			const RoundedPath outerFringe(rect, rounding, -half);
@@ -262,23 +264,24 @@ namespace orbis::detail
 				{
 					const Vec2 direction = table[corner * stride + i];
 					const Vec2 a = outer.point(corner, direction);
-					const Vec2 b = inner.point(corner, direction);
+					const Vec2 b = thin ? a : inner.point(corner, direction);
 					const auto outerColor = colorAt(a);
-					const auto innerColor = colorAt(b);
+					const auto innerColor = thin ? outerColor : colorAt(b);
 					addVertex(data, outerFringe.point(corner, direction), whiteUv, outerColor & 0x00FFFFFFu);
 					addVertex(data, a, whiteUv, outerColor);
-					addVertex(data, b, whiteUv, innerColor);
+					if (!thin)
+						addVertex(data, b, whiteUv, innerColor);
 					addVertex(data, innerFringe.point(corner, direction), whiteUv, innerColor & 0x00FFFFFFu);
 				}
 			}
 
-			Index* output = appendIndices(data, count * 18);
-			for (Index lane = 0; lane < 3; ++lane)
+			Index* output = appendIndices(data, count * (lanes - 1) * 6);
+			for (Index lane = 0; lane + 1 < lanes; ++lane)
 			{
 				for (int i = 0; i < count; ++i)
 				{
-					const Index a = base + lane + i * 4;
-					const Index b = i + 1 == count ? base + lane : a + 4;
+					const Index a = base + lane + i * lanes;
+					const Index b = i + 1 == count ? base + lane : a + lanes;
 					writeIndices(output, { a, a + 1, b, b, a + 1, b + 1 });
 				}
 			}

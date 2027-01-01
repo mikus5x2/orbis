@@ -102,6 +102,16 @@ namespace orbis
 			context->ClearRenderTargetView(target, rgba);
 		}
 
+		bool compactIndices(const DrawData& data)
+		{
+			return data.vertices.size() <= UINT16_MAX;
+		}
+
+		size_t indexBytes(const DrawData& data)
+		{
+			return data.indices.size() * (compactIndices(data) ? sizeof(std::uint16_t) : sizeof(Index));
+		}
+
 		UINT growCapacity(UINT current, UINT required)
 		{
 			UINT capacity = current != 0 ? current : 1024;
@@ -165,7 +175,7 @@ namespace orbis
 			!updateProjection(data.displaySize) || !updateVertexBuffer(data.vertices) || !updateIndexBuffer(data))
 			return false;
 		if (collectingStats)
-			stats.uploadBytes += data.vertices.size() * sizeof(Vertex) + data.indices.size() * sizeof(Index);
+			stats.uploadBytes += data.vertices.size() * sizeof(Vertex) + indexBytes(data);
 		return true;
 	}
 
@@ -362,7 +372,7 @@ namespace orbis
 
 		deviceContext->IASetInputLayout(inputLayout.Get());
 		deviceContext->IASetVertexBuffers(0, 1, vertexBuffer.GetAddressOf(), &stride, &offset);
-		deviceContext->IASetIndexBuffer(indexBuffer.Get(), DXGI_FORMAT_R32_UINT, 0);
+		deviceContext->IASetIndexBuffer(indexBuffer.Get(), compactIndices(data) ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT, 0);
 		deviceContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 		deviceContext->VSSetShader(vertexShader.Get(), nullptr, 0);
 		deviceContext->VSSetConstantBuffers(0, 1, constantBuffer.GetAddressOf());
@@ -926,7 +936,7 @@ namespace orbis
 	bool D3D11Backend::createIndexBuffer(UINT capacity)
 	{
 		D3D11_BUFFER_DESC desc{};
-		desc.ByteWidth = capacity * static_cast<UINT>(sizeof(Index));
+		desc.ByteWidth = capacity;
 		desc.Usage = D3D11_USAGE_DYNAMIC;
 		desc.BindFlags = D3D11_BIND_INDEX_BUFFER;
 		desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
@@ -936,7 +946,7 @@ namespace orbis
 			return false;
 
 		indexBuffer = std::move(buffer);
-		indexCapacity = capacity;
+		indexCapacityBytes = capacity;
 		return true;
 	}
 
@@ -983,7 +993,9 @@ namespace orbis
 	{
 		const auto& indices = data.indices;
 		const UINT count = static_cast<UINT>(indices.size());
-		if (count > indexCapacity && !createIndexBuffer(growCapacity(indexCapacity, count)))
+		const auto bytes = indexBytes(data);
+		if (bytes > 0x80000000u || (bytes > indexCapacityBytes &&
+			!createIndexBuffer(growCapacity(indexCapacityBytes, static_cast<UINT>(bytes)))))
 			return false;
 
 		batches.clear();
@@ -1018,17 +1030,27 @@ namespace orbis
 		if (FAILED(deviceContext->Map(indexBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
 			return false;
 
-		if (reorder && !batches.empty())
+		auto upload = [&](auto* destination)
 		{
-			auto* destination = static_cast<Index*>(mapped.pData);
-			for (const auto& command : data.commands)
+			auto copy = [&](const Index* source, UINT length)
 			{
-				std::memcpy(destination, indices.data() + command.indexOffset, command.indexCount * sizeof(Index));
-				destination += command.indexCount;
-			}
-		}
+				if constexpr (sizeof(*destination) == sizeof(Index))
+					std::memcpy(destination, source, length * sizeof(Index));
+				else
+					for (UINT i = 0; i < length; ++i)
+						destination[i] = static_cast<std::uint16_t>(source[i]);
+				destination += length;
+			};
+			if (reorder && !batches.empty())
+				for (const auto& command : data.commands)
+					copy(indices.data() + command.indexOffset, command.indexCount);
+			else
+				copy(indices.data(), count);
+		};
+		if (compactIndices(data))
+			upload(static_cast<std::uint16_t*>(mapped.pData));
 		else
-			std::memcpy(mapped.pData, indices.data(), count * sizeof(Index));
+			upload(static_cast<Index*>(mapped.pData));
 		deviceContext->Unmap(indexBuffer.Get(), 0);
 		return true;
 	}
@@ -1468,7 +1490,7 @@ namespace orbis
 		if (FAILED(device->CreateDepthStencilState(&depthDesc, depthStencilState.GetAddressOf())))
 			return false;
 
-		if (!createVertexBuffer(1024) || !createIndexBuffer(1024))
+		if (!createVertexBuffer(1024) || !createIndexBuffer(2048))
 			return false;
 
 		return true;
