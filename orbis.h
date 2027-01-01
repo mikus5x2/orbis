@@ -8,6 +8,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace orbis
@@ -425,6 +426,50 @@ namespace orbis
 		std::vector<Index> indices;
 		std::vector<DrawCommand> commands;
 	};
+
+	enum class PassLoad : std::uint8_t
+	{
+		clear,
+		preserve
+	};
+
+	struct RenderPass
+	{
+		Texture target;
+		PassLoad load = PassLoad::clear;
+		Color clear{ 0, 0, 0, 0 };
+	};
+
+	struct OutputPass
+	{
+		Vec2 displaySize;
+	};
+
+	enum class Effect : std::uint8_t
+	{
+		composite,
+		alphaMask,
+		grayscale
+	};
+
+	enum class EffectBlend : std::uint8_t
+	{
+		over,
+		replace,
+		additive
+	};
+
+	struct EffectCommand
+	{
+		Texture source;
+		Effect effect = Effect::composite;
+		EffectBlend blend = EffectBlend::over;
+		Rect destination{};
+		Rect uv{ 0, 0, 1, 1 };
+		Color tint{ 1, 1, 1, 1 };
+	};
+
+	using RenderCommand = std::variant<RenderPass, OutputPass, std::reference_wrapper<const DrawData>, EffectCommand>;
 
 	class Context;
 

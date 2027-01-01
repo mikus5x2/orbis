@@ -24,6 +24,36 @@ namespace orbis
 
 		static_assert(sizeof(Vertex) == 20);
 
+		struct EffectConstants
+		{
+			Rect uv;
+			Color tint;
+			UINT mode;
+			UINT premultiplied;
+			UINT padding[2];
+		};
+
+		static_assert(sizeof(EffectConstants) == 48);
+		constexpr UINT kEffectSlot = 1;
+
+		bool validEffect(const EffectCommand& effect)
+		{
+			const auto& rect = effect.destination;
+			const bool full = rect.x == 0 && rect.y == 0 && rect.width == 0 && rect.height == 0;
+			return effect.effect <= Effect::grayscale && effect.blend <= EffectBlend::additive
+				&& (full || (rect.width > 0 && rect.height > 0
+					&& rect.x >= D3D11_VIEWPORT_BOUNDS_MIN && rect.y >= D3D11_VIEWPORT_BOUNDS_MIN
+					&& rect.right() <= D3D11_VIEWPORT_BOUNDS_MAX && rect.bottom() <= D3D11_VIEWPORT_BOUNDS_MAX))
+				&& std::isfinite(effect.uv.x) && std::isfinite(effect.uv.y)
+				&& std::isfinite(effect.uv.width) && std::isfinite(effect.uv.height);
+		}
+
+		void clearTarget(ID3D11DeviceContext* context, ID3D11RenderTargetView* target, Color color)
+		{
+			const float rgba[]{ color.r * color.a, color.g * color.a, color.b * color.a, color.a };
+			context->ClearRenderTargetView(target, rgba);
+		}
+
 		UINT growCapacity(UINT current, UINT required)
 		{
 			UINT capacity = current != 0 ? current : 1024;
@@ -32,6 +62,14 @@ namespace orbis
 			return capacity;
 		}
 	}
+
+	struct D3D11Backend::EffectState
+	{
+		EffectConstants constants{};
+		ID3D11ShaderResourceView* source = nullptr;
+		EffectBlend blend = EffectBlend::over;
+		bool bound = false;
+	};
 
 	D3D11Backend::D3D11Backend(ID3D11Device* device, ID3D11DeviceContext* deviceContext)
 		: device(device)
@@ -72,13 +110,15 @@ namespace orbis
 			submit(data);
 	}
 
-	void D3D11Backend::draw(const DrawData& data)
+	void D3D11Backend::bindTarget(ID3D11RenderTargetView* target)
 	{
-		if (prepare(data))
-			drawPreservingState(data, nullptr);
+		ID3D11ShaderResourceView* empty = nullptr;
+		deviceContext->PSSetShaderResources(0, 1, &empty);
+		deviceContext->OMSetRenderTargets(1, &target, nullptr);
 	}
 
-	void D3D11Backend::drawPreservingState(const DrawData& data, ID3D11RenderTargetView* target)
+	template<typename Submit>
+	bool D3D11Backend::withState(bool targets, bool effects, Submit&& render)
 	{
 		constexpr UINT maxRects = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
 		std::array<D3D11_VIEWPORT, maxRects> oldViewports;
@@ -136,19 +176,19 @@ namespace orbis
 		deviceContext->PSGetShaderResources(0, 1, oldPSResource.GetAddressOf());
 
 		constexpr UINT maxTargets = D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;
-		std::array<ID3D11RenderTargetView*, maxTargets> oldTargets;
+		std::array<ID3D11RenderTargetView*, maxTargets> oldTargets{};
 		Microsoft::WRL::ComPtr<ID3D11DepthStencilView> oldDepth;
-		if (target)
-		{
+		if (targets)
 			deviceContext->OMGetRenderTargets(maxTargets, oldTargets.data(), oldDepth.GetAddressOf());
-			ID3D11ShaderResourceView* empty = nullptr;
-			deviceContext->PSSetShaderResources(0, 1, &empty);
-			deviceContext->OMSetRenderTargets(1, &target, nullptr);
-		}
+		Microsoft::WRL::ComPtr<ID3D11Buffer> oldPSConstants;
+		if (effects)
+			deviceContext->PSGetConstantBuffers(kEffectSlot, 1, oldPSConstants.GetAddressOf());
 
-		submit(data);
+		const bool success = render(oldTargets[0]);
 
-		if (target)
+		if (effects)
+			deviceContext->PSSetConstantBuffers(kEffectSlot, 1, oldPSConstants.GetAddressOf());
+		if (targets)
 		{
 			UINT count = maxTargets;
 			while (count && !oldTargets[count - 1])
@@ -180,6 +220,17 @@ namespace orbis
 		deviceContext->PSSetSamplers(0, 1, &oldPSSamplerPtr);
 		ID3D11ShaderResourceView* oldPSResourcePtr = oldPSResource.Get();
 		deviceContext->PSSetShaderResources(0, 1, &oldPSResourcePtr);
+		return success;
+	}
+
+	void D3D11Backend::draw(const DrawData& data)
+	{
+		if (prepare(data))
+			withState(false, false, [&](ID3D11RenderTargetView*)
+			{
+				submit(data);
+				return true;
+			});
 	}
 
 	void D3D11Backend::submit(const DrawData& data)
@@ -349,22 +400,188 @@ namespace orbis
 
 	bool D3D11Backend::drawToTexture(Texture texture, const DrawData& data, Color clear)
 	{
-		const auto* slot = renderTarget(texture);
-		if (!slot || deviceContext->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE ||
-			data.displaySize != Vec2{ float(slot->width), float(slot->height) })
+		const RenderCommand commands[]{ RenderPass{ texture, PassLoad::clear, clear }, std::cref(data) };
+		return execute(commands);
+	}
+
+	bool D3D11Backend::execute(std::span<const RenderCommand> commands)
+	{
+		if (commands.empty())
+			return true;
+		if (!valid() || deviceContext->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE)
 			return false;
 
-		for (const auto& command : data.commands)
-			if (command.indexCount && command.textureId == texture.id)
+		Vec2 size{};
+		std::uintptr_t destination = 0;
+		bool output = false;
+		bool effects = false;
+		bool geometry = false;
+		for (const auto& command : commands)
+		{
+			if (const auto* pass = std::get_if<RenderPass>(&command))
+			{
+				const auto* slot = renderTarget(pass->target);
+				if (output || !slot || pass->load > PassLoad::preserve ||
+					pass->target.width != slot->width || pass->target.height != slot->height)
+					return false;
+				destination = pass->target.id;
+				size = { float(slot->width), float(slot->height) };
+			}
+			else if (const auto* screen = std::get_if<OutputPass>(&command))
+			{
+				size = screen->displaySize;
+				if (output || !(size.x >= 1 && size.y >= 1 && size.x <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION
+					&& size.y <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION))
+					return false;
+				output = true;
+				destination = 0;
+			}
+			else if (!destination && !output)
 				return false;
-		const bool empty = data.commands.empty();
-		if (!empty && !prepare(data))
+			else if (const auto* effect = std::get_if<EffectCommand>(&command))
+			{
+				const auto source = effect->source.id;
+				if (!source || source == destination || source > textures.size() || !validEffect(*effect))
+					return false;
+				const auto& slot = textures[source - 1];
+				if (!slot.view || effect->source.width != slot.width || effect->source.height != slot.height)
+					return false;
+				effects = true;
+			}
+			else
+			{
+				const auto& data = std::get<std::reference_wrapper<const DrawData>>(command).get();
+				if (data.displaySize != size || (!data.commands.empty() && (data.vertices.empty() || data.indices.empty())))
+					return false;
+				geometry |= !data.commands.empty();
+				for (const auto& draw : data.commands)
+				{
+					if (draw.indexOffset > data.indices.size() || draw.indexCount > data.indices.size() - draw.indexOffset)
+						return false;
+					if (draw.textureId && (draw.textureId == destination || draw.textureId > textures.size()
+						|| !textures[draw.textureId - 1].view))
+						return false;
+				}
+			}
+		}
+		if (!effects && !geometry && !output)
+		{
+			for (const auto& command : commands)
+			{
+				const auto* pass = std::get_if<RenderPass>(&command);
+				if (pass && pass->load == PassLoad::clear)
+					clearTarget(deviceContext.Get(), textures[pass->target.id - 1].target.Get(), pass->clear);
+			}
+			return true;
+		}
+		if (effects && !effectConstants && !createEffectPipeline())
 			return false;
 
-		const float rgba[] = { clear.r * clear.a, clear.g * clear.a, clear.b * clear.a, clear.a };
-		deviceContext->ClearRenderTargetView(slot->target.Get(), rgba);
-		if (!empty)
-			drawPreservingState(data, slot->target.Get());
+		return withState(true, effects, [&](ID3D11RenderTargetView* target)
+		{
+			return (!output || target) && runPasses(commands, target);
+		});
+	}
+
+	bool D3D11Backend::runPasses(std::span<const RenderCommand> commands, ID3D11RenderTargetView* output)
+	{
+		Vec2 size{};
+		ID3D11RenderTargetView* bound = nullptr;
+		const DrawData* uploaded = nullptr;
+		EffectState state;
+		for (const auto& command : commands)
+		{
+			if (const auto* pass = std::get_if<RenderPass>(&command))
+			{
+				const auto& slot = textures[pass->target.id - 1];
+				size = { float(slot.width), float(slot.height) };
+				if (bound != slot.target.Get())
+				{
+					bound = slot.target.Get();
+					bindTarget(bound);
+					state.source = nullptr;
+				}
+				if (pass->load == PassLoad::clear)
+					clearTarget(deviceContext.Get(), bound, pass->clear);
+			}
+			else if (const auto* screen = std::get_if<OutputPass>(&command))
+			{
+				size = screen->displaySize;
+				bindTarget(output);
+				state.source = nullptr;
+			}
+			else if (const auto* effect = std::get_if<EffectCommand>(&command))
+			{
+				if (!submitEffect(*effect, size, state))
+					return false;
+			}
+			else
+			{
+				const auto& data = std::get<std::reference_wrapper<const DrawData>>(command).get();
+				if (data.commands.empty())
+					continue;
+				if (uploaded != &data && !prepare(data))
+					return false;
+				uploaded = &data;
+				submit(data);
+				state.bound = false;
+			}
+		}
+		return true;
+	}
+
+	bool D3D11Backend::submitEffect(const EffectCommand& effect, Vec2 size, EffectState& state)
+	{
+		const auto& source = textures[effect.source.id - 1];
+		const EffectConstants constants{ effect.uv, effect.tint, static_cast<UINT>(effect.effect),
+			source.target ? 1u : 0u, {} };
+		if (!state.bound || std::memcmp(&constants, &state.constants, sizeof(constants)) != 0)
+		{
+			D3D11_MAPPED_SUBRESOURCE mapped{};
+			if (FAILED(deviceContext->Map(effectConstants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+				return false;
+			std::memcpy(mapped.pData, &constants, sizeof(constants));
+			deviceContext->Unmap(effectConstants.Get(), 0);
+			state.constants = constants;
+		}
+
+		if (!state.bound)
+		{
+			deviceContext->IASetInputLayout(nullptr);
+			deviceContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+			deviceContext->RSSetState(rasterizerState.Get());
+			deviceContext->OMSetDepthStencilState(depthStencilState.Get(), 0);
+			deviceContext->VSSetShader(effectVertexShader.Get(), nullptr, 0);
+			deviceContext->GSSetShader(nullptr, nullptr, 0);
+			deviceContext->HSSetShader(nullptr, nullptr, 0);
+			deviceContext->DSSetShader(nullptr, nullptr, 0);
+			deviceContext->PSSetShader(effectPixelShader.Get(), nullptr, 0);
+			deviceContext->PSSetSamplers(0, 1, samplerState.GetAddressOf());
+			deviceContext->PSSetConstantBuffers(kEffectSlot, 1, effectConstants.GetAddressOf());
+		}
+		const auto& rect = effect.destination;
+		const D3D11_VIEWPORT viewport{ rect.x, rect.y, rect.width ? rect.width : size.x,
+			rect.height ? rect.height : size.y, 0, 1 };
+		const D3D11_RECT clip{ 0, 0, static_cast<LONG>(size.x), static_cast<LONG>(size.y) };
+		deviceContext->RSSetViewports(1, &viewport);
+		deviceContext->RSSetScissorRects(1, &clip);
+		if (!state.bound || state.blend != effect.blend)
+		{
+			ID3D11BlendState* blend = nullptr;
+			if (effect.blend == EffectBlend::over)
+				blend = targetBlendState.Get();
+			else if (effect.blend == EffectBlend::additive)
+				blend = additiveBlendState.Get();
+			deviceContext->OMSetBlendState(blend, nullptr, 0xFFFFFFFF);
+			state.blend = effect.blend;
+		}
+		if (!state.bound || state.source != source.view.Get())
+		{
+			deviceContext->PSSetShaderResources(0, 1, source.view.GetAddressOf());
+			state.source = source.view.Get();
+		}
+		state.bound = true;
+		deviceContext->Draw(3, 0);
 		return true;
 	}
 
@@ -529,6 +746,40 @@ namespace orbis
 				float4 color = input.color * texture0.Sample(sampler0, input.uv);
 				return float4(color.rgb * input.color.a, color.a);
 			}
+
+			cbuffer EffectBuffer : register(b1)
+			{
+				float4 uvRect;
+				float4 tint;
+				uint mode;
+				uint premultiplied;
+			};
+
+			struct EffectInput
+			{
+				float4 position : SV_POSITION;
+				float2 uv : TEXCOORD0;
+			};
+
+			EffectInput vsEffect(uint id : SV_VertexID)
+			{
+				EffectInput output;
+				output.uv = float2((id << 1) & 2, id & 2);
+				output.position = float4(output.uv * float2(2, -2) + float2(-1, 1), 0, 1);
+				return output;
+			}
+
+			float4 psEffect(EffectInput input) : SV_TARGET
+			{
+				float4 color = texture0.Sample(sampler0, uvRect.xy + input.uv * uvRect.zw);
+				if (!premultiplied)
+					color.rgb *= color.a;
+				if (mode == 1)
+					color.rgb = color.aaa;
+				else if (mode == 2)
+					color.rgb = dot(color.rgb, float3(0.2126, 0.7152, 0.0722));
+				return float4(color.rgb * tint.rgb, color.a) * tint.a;
+			}
 			)";
 
 	static bool compileShader(const char* entry, const char* profile, ID3DBlob** output)
@@ -552,6 +803,32 @@ namespace orbis
 			&& SUCCEEDED(device->CreateBlendState(&desc, targetBlendState.ReleaseAndGetAddressOf()))
 			&& SUCCEEDED(device->CreatePixelShader(shader->GetBufferPointer(), shader->GetBufferSize(),
 				nullptr, targetShader.GetAddressOf()));
+	}
+
+	bool D3D11Backend::createEffectPipeline()
+	{
+		if (!targetShader && !createTargetPipeline())
+			return false;
+		Microsoft::WRL::ComPtr<ID3DBlob> vs;
+		Microsoft::WRL::ComPtr<ID3DBlob> ps;
+		if (!compileShader("vsEffect", "vs_5_0", vs.GetAddressOf()) ||
+			!compileShader("psEffect", "ps_5_0", ps.GetAddressOf()))
+			return false;
+
+		D3D11_BLEND_DESC blend{};
+		targetBlendState->GetDesc(&blend);
+		blend.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;
+		D3D11_BUFFER_DESC buffer{};
+		buffer.ByteWidth = sizeof(EffectConstants);
+		buffer.Usage = D3D11_USAGE_DYNAMIC;
+		buffer.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+		buffer.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		return SUCCEEDED(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr,
+				effectVertexShader.ReleaseAndGetAddressOf()))
+			&& SUCCEEDED(device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr,
+				effectPixelShader.ReleaseAndGetAddressOf()))
+			&& SUCCEEDED(device->CreateBlendState(&blend, additiveBlendState.ReleaseAndGetAddressOf()))
+			&& SUCCEEDED(device->CreateBuffer(&buffer, nullptr, effectConstants.GetAddressOf()));
 	}
 
 	bool D3D11Backend::createDeviceObjects()

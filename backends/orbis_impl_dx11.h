@@ -31,6 +31,7 @@ namespace orbis
 		Texture createRenderTarget(UINT width, UINT height);
 		bool resizeRenderTarget(Texture& target, UINT width, UINT height);
 		bool drawToTexture(Texture target, const DrawData& data, Color clear = { 0, 0, 0, 0 });
+		bool execute(std::span<const RenderCommand> commands);
 		void destroyTexture(Texture texture);
 
 	private:
@@ -45,8 +46,14 @@ namespace orbis
 		TextureSlot* renderTarget(Texture texture) noexcept;
 		bool allocateTarget(TextureSlot& slot, UINT width, UINT height);
 		bool createTargetPipeline();
+		bool createEffectPipeline();
+		bool runPasses(std::span<const RenderCommand> commands, ID3D11RenderTargetView* output);
+		struct EffectState;
+		bool submitEffect(const EffectCommand& effect, Vec2 size, EffectState& state);
+		void bindTarget(ID3D11RenderTargetView* target);
+		template<typename Submit>
+		bool withState(bool targets, bool effects, Submit&& render);
 		bool prepare(const DrawData& data);
-		void drawPreservingState(const DrawData& data, ID3D11RenderTargetView* target);
 		void submit(const DrawData& data);
 		bool createDeviceObjects();
 		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> createTextureView(
@@ -62,6 +69,10 @@ namespace orbis
 		Microsoft::WRL::ComPtr<ID3D11VertexShader> vertexShader;
 		Microsoft::WRL::ComPtr<ID3D11PixelShader> pixelShader;
 		Microsoft::WRL::ComPtr<ID3D11PixelShader> targetShader;
+		Microsoft::WRL::ComPtr<ID3D11VertexShader> effectVertexShader;
+		Microsoft::WRL::ComPtr<ID3D11PixelShader> effectPixelShader;
+		Microsoft::WRL::ComPtr<ID3D11Buffer> effectConstants;
+		Microsoft::WRL::ComPtr<ID3D11BlendState> additiveBlendState;
 		Microsoft::WRL::ComPtr<ID3D11InputLayout> inputLayout;
 		Microsoft::WRL::ComPtr<ID3D11RasterizerState> rasterizerState;
 		Microsoft::WRL::ComPtr<ID3D11BlendState> blendState;

@@ -60,6 +60,30 @@ The draw data's display size must match the target in physical pixels. Each pass
 
 `renderer.resizeRenderTarget(target, width, height)` keeps the texture ID stable. Equal dimensions preserve the contents. After a successful size change, update the panel display size and redraw it. A failed resize preserves the previous target. Call `renderer.destroyTexture(target)` after the last draw using it has been submitted.
 
+### Render passes and effects
+
+Record commands in a fixed array or a reused vector. A `RenderPass` selects an off-screen target. Its default load operation clears to transparent black. Use `PassLoad::preserve` to draw over existing content. The optional final `OutputPass` draws over the render target already bound at slot zero.
+
+This example draws a panel into `target`, uses its alpha to color a second render target named `mask`, then composites both onto the current output. Both targets must be created before recording. Use physical pixels for the output size and destination rectangles.
+
+```cpp
+const orbis::RenderCommand passes[]{
+    orbis::RenderPass{ target },
+    panel.drawData(),
+    orbis::RenderPass{ mask },
+    orbis::EffectCommand{ .source = target, .effect = orbis::Effect::alphaMask,
+        .blend = orbis::EffectBlend::replace, .tint = orbis::Color::hex(0x7B8FCB, 0.5f) },
+    orbis::OutputPass{ ui.drawData().displaySize },
+    orbis::EffectCommand{ .source = mask, .destination = { 24, 24, 320, 180 } },
+    orbis::EffectCommand{ .source = target, .destination = { 20, 20, 320, 180 } }
+};
+const bool rendered = renderer.execute(passes);
+```
+
+Effects accept regular textures and render targets. Choose `composite`, `alphaMask` or `grayscale`, with `over`, `replace` or `additive` blending. The default destination fills the pass. The source `uv` rectangle uses normalized coordinates.
+
+Draw data is borrowed. Keep it alive and unchanged through execution. Refresh recorded texture handles after resizing. The backend checks the pass order, dimensions and texture dependencies before submitting work. Invalid lists return `false` without clearing any targets. GPU failures during submission can leave partial results.
+
 ## CPU benchmark
 
 Run from the repository root with a C++20 compiler.
