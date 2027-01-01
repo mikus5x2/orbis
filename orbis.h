@@ -361,6 +361,7 @@ namespace orbis
 		float selection = 0.0f;
 		float visibility = 0.0f;
 		float elapsed = 0.0f;
+		float value = 0.0f;
 	};
 
 	struct Vertex
@@ -420,6 +421,7 @@ namespace orbis
 		~Context();
 
 		void newFrame();
+		void newFrame(float deltaSeconds);
 		void render();
 		void fillRect(Rect rect, Color color, float rounding = 0.0f);
 		void fillRect(Rect rect, const Gradient& gradient, float rounding = 0.0f);
@@ -596,6 +598,9 @@ namespace orbis
 		Id id(std::uint64_t value) const noexcept;
 		AnimationState& animationState(Id widget, AnimationState initial = {});
 		void resetAnimation(Id widget) noexcept;
+		float interpolate(float current, float target, float halfLife = 0.06f) const noexcept;
+		Vec2 interpolate(Vec2 current, Vec2 target, float halfLife = 0.06f) const noexcept;
+		Color interpolate(Color current, Color target, float halfLife = 0.06f) const noexcept;
 		void pushId(std::string_view label);
 		void pushId(std::uint64_t value);
 		void popId();

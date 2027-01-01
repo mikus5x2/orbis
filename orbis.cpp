@@ -7,6 +7,7 @@
 #include <chrono>
 #include <type_traits>
 #include <cmath>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -681,6 +682,28 @@ namespace orbis
 		std::function<std::string()> readClipboard;
 		std::function<bool(std::string_view)> writeClipboard;
 		float frameDelta = 0;
+		struct Blend
+		{
+			float halfLife;
+			float factor;
+		};
+		std::array<Blend, 4> blends{};
+		std::size_t blendCount = 0;
+
+		float blendFactor(float halfLife) noexcept
+		{
+			if (!(halfLife > 0.0f))
+				return 1.0f;
+			for (std::size_t i = 0; i < blendCount; ++i)
+				if (blends[i].halfLife == halfLife)
+					return blends[i].factor;
+
+			const float factor = -std::expm1(-std::numbers::ln2_v<float> * frameDelta / halfLife);
+			if (blendCount < blends.size())
+				blends[blendCount++] = { halfLife, factor };
+			return factor;
+		}
+
 		bool activeIdSeen = false;
 		std::vector<Id> idStack;
 		std::array<LayerState, kLayerCount> layers;
@@ -870,15 +893,21 @@ namespace orbis
 
 	void Context::newFrame()
 	{
+		newFrame(-1.0f);
+	}
+
+	void Context::newFrame(float deltaSeconds)
+	{
 		popColor(impl->colorStack.size());
 		popStyle(impl->styleStack.size());
 		impl->fontStack.clear();
 		impl->activeFont = &impl->body;
 		const auto now = std::chrono::steady_clock::now();
-		const float delta = impl->hasFrameTime
-			? std::chrono::duration<float>(now - impl->lastFrameTime).count()
-			: 0.0f;
+		float delta = deltaSeconds;
+		if (!std::isfinite(delta) || delta < 0)
+			delta = impl->hasFrameTime ? std::chrono::duration<float>(now - impl->lastFrameTime).count() : 0.0f;
 		impl->frameDelta = delta;
+		impl->blendCount = 0;
 		if (impl->edit.owner && impl->edit.owner == impl->focusedId && !impl->edit.seen)
 			impl->focusedId = 0;
 		impl->edit.seen = false;
@@ -4399,6 +4428,28 @@ namespace orbis
 			++impl->animationsSeen;
 		}
 		return entry.state;
+	}
+
+	float Context::interpolate(float current, float target, float halfLife) const noexcept
+	{
+		if (current == target)
+			return target;
+		return std::lerp(current, target, impl->blendFactor(halfLife));
+	}
+
+	Vec2 Context::interpolate(Vec2 current, Vec2 target, float halfLife) const noexcept
+	{
+		if (current == target)
+			return target;
+		const float t = impl->blendFactor(halfLife);
+		return { std::lerp(current.x, target.x, t), std::lerp(current.y, target.y, t) };
+	}
+
+	Color Context::interpolate(Color current, Color target, float halfLife) const noexcept
+	{
+		const float t = impl->blendFactor(halfLife);
+		return { std::lerp(current.r, target.r, t), std::lerp(current.g, target.g, t),
+			std::lerp(current.b, target.b, t), std::lerp(current.a, target.a, t) };
 	}
 
 	void Context::resetAnimation(Id widget) noexcept

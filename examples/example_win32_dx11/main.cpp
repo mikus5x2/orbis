@@ -1,6 +1,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <d3d11.h>
 #include <filesystem>
@@ -234,7 +236,12 @@ namespace
 					ui.label("counter", label);
 					if (clicks >= 10)
 						ui.popColor();
-					ui.progressBar("goal: 10 clicks", clicks / 10.0f);
+					constexpr std::string_view goal = "goal: 10 clicks";
+					const float target = std::clamp(clicks / 10.0f, 0.0f, 1.0f);
+					auto& progress = ui.animationState(ui.id(goal), { .value = target });
+					progress.value = std::abs(target - progress.value) < 0.0001f ? target
+						: ui.interpolate(progress.value, target);
+					ui.progressBar(goal, progress.value);
 				}
 				ui.endSection();
 			}

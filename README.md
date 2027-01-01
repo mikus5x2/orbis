@@ -10,6 +10,18 @@ auto& state = ui.animationState(ui.id("notifications"), { .selection = enabled ?
 
 The initial values apply on first use, after `resetAnimation(id)`, or after a gap of more than 120 frames. The widget controls `hover`, `press`, `selection`, and `visibility`. Orbis advances `elapsed` in seconds once per consecutive frame and resets it after a skipped frame. Request the reference each frame and discard it before resetting the ID. Use `pushId()` for repeated labels.
 
+## Frame-rate independent interpolation
+
+Call `interpolate` once per animated value per frame. It accepts floats, `Vec2` and RGBA `Color` values. The third argument is the time in seconds to cover half the remaining distance. It defaults to 0.06 seconds. Pass zero to snap to the target.
+
+```cpp
+auto& progress = ui.animationState(ui.id("download"), { .value = fraction });
+progress.value = ui.interpolate(progress.value, fraction, 0.08f);
+ui.progressBar("download", progress.value);
+```
+
+`newFrame()` measures elapsed time automatically. Use `newFrame(deltaSeconds)` to supply a frame duration from the host application or run a fixed-step test.
+
 ## DX11 rendering
 
 Use `draw()` to restore the previous pipeline state after rendering. If Orbis draws last before presentation, `drawFinalPass()` skips state capture and restoration. Rebind the pipeline state your application needs before its next draw.
