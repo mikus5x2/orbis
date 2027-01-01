@@ -152,7 +152,7 @@ namespace
 		static int clicks = 0;
 		static int quality = 2;
 		static int opacity = 50;
-		static float spacing = 6.0f;
+		static float spacing = theme.spacing.itemSpacing.y;
 		static bool showCounter = true;
 		static orbis::KeyBinding counterKey;
 		const bool holdMode = counterKey.enabled && counterKey.key != orbis::Key::none &&
@@ -167,7 +167,8 @@ namespace
 
 		ui.beginHorizontal();
 		ui.sidebar("pages", page, { lucide::kHouse, lucide::kPalette, lucide::kSettings });
-		ui.pushPadding(theme.spacing.pagePadding);
+		ui.pushStyle(&orbis::Theme::Spacing::itemSpacing, { theme.spacing.itemSpacing.x, spacing });
+		ui.pushPadding(ui.theme().spacing.pagePadding);
 		ui.pushId(page);
 		if (page == 0)
 		{
@@ -228,7 +229,11 @@ namespace
 				{
 					char label[32]{};
 					std::snprintf(label, sizeof(label), "%d", clicks);
+					if (clicks >= 10)
+						ui.pushColor(&orbis::Theme::Colors::text, ui.theme().colors.accent);
 					ui.label("counter", label);
+					if (clicks >= 10)
+						ui.popColor();
 					ui.progressBar("goal: 10 clicks", clicks / 10.0f);
 				}
 				ui.endSection();
@@ -277,6 +282,7 @@ namespace
 			clicks = 0;
 		ui.popId();
 		ui.popPadding();
+		ui.popStyle();
 		ui.endHorizontal();
 		ui.endWindow();
 	}

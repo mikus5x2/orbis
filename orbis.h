@@ -459,6 +459,13 @@ namespace orbis
 		void setAtlas(Texture texture, Vec2 whiteUv);
 		void setFont(const Font& font, Texture texture);
 		void setTheme(const Theme& theme);
+		const Theme& theme() const noexcept;
+		void pushColor(Color Theme::Colors::* field, Color value);
+		void popColor(std::size_t count = 1) noexcept;
+		void pushStyle(float Theme::Rounding::* field, float value);
+		void pushStyle(float Theme::Spacing::* field, float value);
+		void pushStyle(Vec2 Theme::Spacing::* field, Vec2 value);
+		void popStyle(std::size_t count = 1) noexcept;
 		DrawList backgroundDrawList() noexcept;
 		DrawList foregroundDrawList() noexcept;
 		void pushLayer(Layer layer);
