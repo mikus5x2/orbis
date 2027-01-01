@@ -1,5 +1,15 @@
 # Orbis 
 
+## Widget animation state
+
+Use the widget's scoped ID to keep its animation values between frames.
+
+```cpp
+auto& state = ui.animationState(ui.id("notifications"), { .selection = enabled ? 1.0f : 0.0f });
+```
+
+The initial values apply on first use, after `resetAnimation(id)`, or after a gap of more than 120 frames. The widget controls `hover`, `press`, `selection`, and `visibility`. Orbis advances `elapsed` in seconds once per consecutive frame and resets it after a skipped frame. Request the reference each frame and discard it before resetting the ID. Use `pushId()` for repeated labels.
+
 ## DX11 rendering
 
 Use `draw()` to restore the previous pipeline state after rendering. If Orbis draws last before presentation, `drawFinalPass()` skips state capture and restoration. Rebind the pipeline state your application needs before its next draw.

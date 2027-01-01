@@ -18,6 +18,7 @@ namespace orbis
 	namespace
 	{
 		constexpr std::size_t kKeyStateCount = 256;
+		constexpr std::uint64_t kAnimationRetention = 120;
 		constexpr Id kIdSeed = 14695981039346656037ull;
 		constexpr Id kIdPrime = 1099511628211ull;
 		constexpr std::uint64_t kWindowDragTag = 0x64726167u;
@@ -629,6 +630,14 @@ namespace orbis
 		Id focusedWindow = 0;
 		Id pressedWindow = 0;
 		std::uint64_t frameIndex = 0;
+		struct AnimationEntry
+		{
+			AnimationState state;
+			std::uint64_t lastFrame;
+		};
+
+		std::unordered_map<Id, AnimationEntry> animations;
+		std::size_t animationsSeen = 0;
 		Vec2 windowDragOffset;
 		Vec2 windowResizeOffset;
 		bool wheelConsumed = false;
@@ -763,9 +772,6 @@ namespace orbis
 			return { rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale };
 		}
 
-		Id tooltipId = 0;
-		std::uint64_t tooltipFrame = 0;
-		std::chrono::steady_clock::time_point tooltipStart;
 		std::string tooltipBody;
 
 		Rect lastItem() const noexcept
@@ -961,6 +967,14 @@ namespace orbis
 			}
 		}
 		++impl->frameIndex;
+		if (impl->frameIndex % 64 == 0 && impl->animationsSeen < impl->animations.size())
+		{
+			std::erase_if(impl->animations, [frame = impl->frameIndex](const auto& entry)
+			{
+				return frame - entry.second.lastFrame > kAnimationRetention;
+			});
+		}
+		impl->animationsSeen = 0;
 		impl->textInput.swap(impl->pendingTextInput);
 		impl->pendingTextInput.clear();
 		impl->cursorShape = Cursor::arrow;
@@ -3566,14 +3580,7 @@ namespace orbis
 			impl->popups.size() != impl->popupFrames.size() || !hitTest(target))
 			return;
 
-		const Id key = hashBytes(id(title), &target, sizeof(target));
-		if (key != impl->tooltipId || impl->tooltipFrame + 1 < impl->frameIndex)
-		{
-			impl->tooltipId = key;
-			impl->tooltipStart = impl->lastFrameTime;
-		}
-		impl->tooltipFrame = impl->frameIndex;
-		if (std::chrono::duration<float>(impl->lastFrameTime - impl->tooltipStart).count() < delay)
+		if (delay > 0 && animationState(hashBytes(id(title), &target, sizeof(target))).elapsed < delay)
 			return;
 
 		const Vec2 display = impl->displaySize / impl->scale;
@@ -4372,6 +4379,36 @@ namespace orbis
 	Id Context::id(std::uint64_t value) const noexcept
 	{
 		return hashBytes(impl->currentId(), &value, sizeof(value));
+	}
+
+	AnimationState& Context::animationState(Id widget, AnimationState initial)
+	{
+		const auto frame = impl->frameIndex;
+		auto [it, inserted] = impl->animations.try_emplace(widget, initial, frame);
+		auto& entry = it->second;
+		if (inserted)
+			++impl->animationsSeen;
+		else if (entry.lastFrame != frame)
+		{
+			const auto gap = frame - entry.lastFrame;
+			if (gap > kAnimationRetention)
+				entry.state = initial;
+			else
+				entry.state.elapsed = gap == 1 ? entry.state.elapsed + impl->frameDelta : 0.0f;
+			entry.lastFrame = frame;
+			++impl->animationsSeen;
+		}
+		return entry.state;
+	}
+
+	void Context::resetAnimation(Id widget) noexcept
+	{
+		const auto it = impl->animations.find(widget);
+		if (it == impl->animations.end())
+			return;
+		if (it->second.lastFrame == impl->frameIndex)
+			--impl->animationsSeen;
+		impl->animations.erase(it);
 	}
 
 	void Context::pushId(std::string_view label)

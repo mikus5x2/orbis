@@ -354,6 +354,15 @@ namespace orbis
 	using Index = std::uint32_t;
 	using Id = std::uint64_t;
 
+	struct AnimationState
+	{
+		float hover = 0.0f;
+		float press = 0.0f;
+		float selection = 0.0f;
+		float visibility = 0.0f;
+		float elapsed = 0.0f;
+	};
+
 	struct Vertex
 	{
 		Vec2 position;
@@ -585,6 +594,8 @@ namespace orbis
 		bool hitTest(Rect rect) const noexcept;
 		Id id(std::string_view label) const noexcept;
 		Id id(std::uint64_t value) const noexcept;
+		AnimationState& animationState(Id widget, AnimationState initial = {});
+		void resetAnimation(Id widget) noexcept;
 		void pushId(std::string_view label);
 		void pushId(std::uint64_t value);
 		void popId();
