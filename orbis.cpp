@@ -223,6 +223,73 @@ namespace orbis
 
 	namespace
 	{
+		constexpr Color hueStops[] = {
+			{ 1, 0, 0 }, { 1, 1, 0 }, { 0, 1, 0 }, { 0, 1, 1 },
+			{ 0, 0, 1 }, { 1, 0, 1 }, { 1, 0, 0 }
+		};
+
+		struct PickerState
+		{
+			float hue = 0;
+			float saturation = 0;
+			float brightness = 0;
+			Color previous;
+			Color beforeEdit;
+			std::string hex;
+
+			void sync(Color color)
+			{
+				if (color.r == previous.r && color.g == previous.g && color.b == previous.b)
+					return;
+				previous = color;
+				brightness = std::max({ color.r, color.g, color.b });
+				const float delta = brightness - std::min({ color.r, color.g, color.b });
+				if (brightness > 0)
+					saturation = delta / brightness;
+				if (delta <= 0)
+					return;
+				if (brightness == color.r)
+					hue = (color.g - color.b) / delta;
+				else if (brightness == color.g)
+					hue = 2 + (color.b - color.r) / delta;
+				else
+					hue = 4 + (color.r - color.g) / delta;
+				if (hue < 0)
+					hue += 6;
+			}
+
+			Color tint() const
+			{
+				const int i = std::clamp(static_cast<int>(hue), 0, 5);
+				const Color a = hueStops[i];
+				const Color b = hueStops[i + 1];
+				return { std::lerp(a.r, b.r, hue - i), std::lerp(a.g, b.g, hue - i), std::lerp(a.b, b.b, hue - i) };
+			}
+
+			void update(Color& color)
+			{
+				const Color pure = tint();
+				color.r = brightness * std::lerp(1.0f, pure.r, saturation);
+				color.g = brightness * std::lerp(1.0f, pure.g, saturation);
+				color.b = brightness * std::lerp(1.0f, pure.b, saturation);
+				previous = color;
+			}
+
+			void format(Color color)
+			{
+				constexpr char digits[] = "0123456789ABCDEF";
+				const auto packed = color.packed();
+				hex.resize(7);
+				hex[0] = '#';
+				for (int i = 0; i < 3; ++i)
+				{
+					const auto channel = (packed >> (8 * i)) & 255;
+					hex[1 + 2 * i] = digits[channel >> 4];
+					hex[2 + 2 * i] = digits[channel & 15];
+				}
+			}
+		};
+
 		void drawScrollIndicator(Context& context, const Rect& contentRect, float contentHeight,
 			float scrollY, float maxScroll, const Theme& theme)
 		{
@@ -300,6 +367,7 @@ namespace orbis
 			bool submitted = false;
 			int firstItem = 0;
 			int highlighted = 0;
+			Color originalColor;
 		};
 
 		struct PopupFrame
@@ -476,6 +544,7 @@ namespace orbis
 			bool seen = false;
 			std::chrono::steady_clock::time_point blink;
 		} edit;
+		std::unordered_map<Id, PickerState> pickers;
 		std::string numberBuffer;
 		std::string numberPreview;
 		double originalNumber = 0;
@@ -1430,10 +1499,19 @@ namespace orbis
 		if (state.clicked)
 			value = !value;
 
-		const auto& colors = impl->theme.colors;
-		const float radius = height * 0.5f;
 		const float centerY = origin.y + size.y * 0.5f;
-		const Rect frame{ origin.x, centerY - radius, width, height };
+		drawBoolean({ origin.x, centerY - height * 0.5f, width, height }, value, isSwitch, state);
+		text({ origin.x + offset, centerY - caption.y * 0.5f }, label, impl->font, impl->texture, impl->theme.colors.text);
+		return state.clicked;
+	}
+
+	void Context::drawBoolean(Rect frame, bool value, bool isSwitch, ButtonState state)
+	{
+		const auto& colors = impl->theme.colors;
+		const float width = frame.width;
+		const float height = frame.height;
+		const float radius = height * 0.5f;
+		const float centerY = frame.y + radius;
 		const float rounding = isSwitch ? radius : std::min(radius, impl->theme.rounding.frame);
 		Color background = value ? colors.accent : colors.border;
 		if (state.held || state.hovered)
@@ -1458,9 +1536,6 @@ namespace orbis
 			line({ frame.x + width * 0.21f, centerY }, joint, colors.text, thickness);
 			line(joint, { frame.x + width * 0.80f, frame.y + height * 0.30f }, colors.text, thickness);
 		}
-
-		text({ origin.x + offset, centerY - caption.y * 0.5f }, label, impl->font, impl->texture, colors.text);
-		return state.clicked;
 	}
 
 	template <typename T>
@@ -1844,6 +1919,274 @@ namespace orbis
 		impl->writeClipboard = std::move(write);
 	}
 
+	bool Context::colorPicker(std::string_view label, Color& color)
+	{
+		return colorRow(label, color, nullptr, false);
+	}
+
+	bool Context::checkbox(std::string_view label, bool& value, Color& color)
+	{
+		return colorRow(label, color, &value, false);
+	}
+
+	bool Context::toggle(std::string_view label, bool& value, Color& color)
+	{
+		return colorRow(label, color, &value, true);
+	}
+
+	bool Context::colorRow(std::string_view label, Color& color, bool* value, bool isSwitch)
+	{
+		const float height = std::max(24.0f, impl->font.lineHeight);
+		const Vec2 origin = impl->cursorPosition;
+		const Rect row{ origin.x, origin.y, contentRegionAvail().x, height };
+		advanceCursor({ row.width, height });
+		const Rect clip = impl->currentClip();
+		const bool visible = row.width >= 26 && clip.width > 0 && clip.height > 0 &&
+			Impl::visible(impl->toPixels(row), clip);
+		if (!visible && !activeId())
+			return false;
+
+		const float center = row.y + height * 0.5f;
+		const Rect swatch{ row.right() - 26, center - 9, 26, 18 };
+		const float gap = impl->itemSpacing.x;
+		float labelRight = swatch.x - gap;
+		bool changed = false;
+		if (value)
+		{
+			const float width = isSwitch ? 32.0f : 18.0f;
+			const Rect control{ labelRight - width, center - 9, width, 18 };
+			const auto state = buttonBehavior(visible && control.x >= row.x
+				? Rect{ row.x, row.y, control.right() - row.x, height } : Rect{}, label);
+			if (state.clicked)
+			{
+				*value = !*value;
+				changed = true;
+			}
+			if (state.visible)
+				drawBoolean(control, *value, isSwitch, state);
+			labelRight = control.x - gap;
+		}
+
+		pushId(label);
+		const auto button = buttonBehavior(visible ? swatch : Rect{}, "swatch");
+		const Id popupId = id("color popup");
+		popId();
+		if (!visible)
+			return false;
+		const auto& colors = impl->theme.colors;
+		fieldText({ row.x, row.y, labelRight - row.x, height }, label, colors.text);
+		if (button.clicked)
+			openPopup(popupId);
+		auto popup = std::find_if(impl->popups.begin(), impl->popups.end(),
+			[popupId](const auto& entry) { return entry.id == popupId; });
+		const bool open = popup != impl->popups.end();
+		fillRect(swatch, button.hovered || open ? colors.text : colors.border, 3);
+		const Rect chip{ swatch.x + 1, swatch.y + 1, 24, 16 };
+		if (color.a < 1)
+		{
+			for (int i = 0; i < 3; ++i)
+				fillRect({ chip.x + i * 8, chip.y + (i % 2) * 8, 8, 8 }, colors.textDisabled);
+		}
+		fillRect(chip, color, 2);
+		if (!open)
+			return changed;
+
+		if (button.clicked)
+			popup->originalColor = color;
+		const Vec2 display = impl->displaySize / impl->scale;
+		const float fieldHeight = std::max(28.0f, impl->font.lineHeight + impl->theme.spacing.framePadding.y * 2);
+		const float width = std::min(272.0f, display.x);
+		const float planeHeight = std::min(164.0f, display.y - fieldHeight - 140);
+		if (width < 140 || planeHeight < 48)
+			return changed;
+		const Vec2 size{ width, planeHeight + fieldHeight + 140 };
+		const float below = display.y - swatch.bottom() - 5;
+		const bool flip = below < size.y && swatch.y - 5 > below;
+		popup->openPosition = { swatch.right() - width, flip ? swatch.y - size.y - 5 : swatch.bottom() + 5 };
+		if (beginPopup(popupId, size, { 4, 4 }))
+		{
+			const Rect area = contentRegion();
+			const Rect panel{ area.x + 12, area.y + 8, area.width - 24, area.height - 16 };
+			setContentRegion(panel);
+			const Rect reset{ panel.right() - 51, panel.y, 51, 24 };
+			const auto restore = buttonBehavior(reset, "reset");
+			const Color original = popup->originalColor;
+			if (restore.clicked)
+			{
+				changed |= color.r != original.r || color.g != original.g || color.b != original.b || color.a != original.a;
+				color = original;
+			}
+			setCursorPosition({ panel.x, panel.y + 40 });
+			changed |= pickerBody("picker", color, planeHeight, false);
+			fieldText({ panel.x, panel.y, panel.width - 109, 24 }, label, colors.text);
+			const Vec2 oldCenter{ reset.x - 39, panel.y + 12 };
+			const Vec2 newCenter{ reset.x - 21, oldCenter.y };
+			fillCircle(oldCenter, 10, colors.border);
+			fillCircle(oldCenter, 9, original);
+			fillCircle(newCenter, 12, colors.window);
+			fillCircle(newCenter, 10, colors.border);
+			fillCircle(newCenter, 9, color);
+			fillRect(reset, restore.hovered ? colors.buttonHovered : colors.button, 5);
+			const float inset = std::max(0.0f, (reset.width - measureText("reset").x) * 0.5f);
+			fieldText({ reset.x + inset, reset.y, reset.width - inset, reset.height }, "reset", colors.text);
+			endPopup();
+		}
+		return changed;
+	}
+
+	bool Context::colorDrag(Id control, bool hovered)
+	{
+		if ((!activeId() || activeId() == control) && hovered)
+		{
+			setHoveredId(control);
+			if (mouseButtonPressed(MouseButton::left))
+				captureMouse(control);
+		}
+		const bool held = activeId() == control;
+		if (held || hoveredId() == control)
+		{
+			setWantCaptureMouse(true);
+			setMouseCursor(Cursor::crosshair);
+		}
+		if (held)
+		{
+			impl->activeIdSeen = true;
+			if (mouseButtonReleased(MouseButton::left) || !mouseButtonDown(MouseButton::left))
+				releaseMouseCapture(control);
+		}
+		return held;
+	}
+
+	void Context::editHex(Id stateId, Color& color, Rect hex)
+	{
+		auto& state = impl->pickers.at(stateId);
+		const Id hexId = id("hex");
+		const bool editing = focusedId() == hexId;
+		if (!editing || (mouseButtonPressed(MouseButton::left) && !hitTest(hex)))
+		{
+			state.format(color);
+			state.beforeEdit = color;
+		}
+		if (editField("hex", state.hex, {}, nullptr, &hex))
+		{
+			std::string_view digits(state.hex);
+			if (digits.starts_with('#'))
+				digits.remove_prefix(1);
+			std::uint32_t rgb = 0;
+			if (digits.size() == 6 && std::from_chars(digits.data(), digits.data() + 6, rgb, 16).ec == std::errc{})
+				color = Color::hex(rgb, color.a);
+		}
+		if (editing && keyPressed(Key::escape))
+			color = state.beforeEdit;
+		state.sync(color);
+
+	}
+
+	bool Context::inlineColorPicker(std::string_view key, Color& color, float height)
+	{
+		return pickerBody(key, color, height, true);
+	}
+
+	bool Context::pickerBody(std::string_view key, Color& color, float height, bool showPreview)
+	{
+		const Vec2 origin = impl->cursorPosition;
+		const float width = contentRegionAvail().x;
+		height = std::max(48.0f, height);
+		const float fieldHeight = std::max(28.0f, impl->font.lineHeight + impl->theme.spacing.framePadding.y * 2);
+		const Rect bounds{ origin.x, origin.y, width, height + fieldHeight + 76 };
+		advanceCursor({ width, bounds.height });
+		const Rect clip = impl->currentClip();
+		const bool visible = width >= 64 && clip.width > 0 && clip.height > 0 &&
+			Impl::visible(impl->toPixels(bounds), clip);
+		if (!visible && !activeId() && !focusedId())
+			return false;
+
+		pushId(key);
+		const Id hexId = id("hex");
+		const Id svId = id("sv");
+		const Id hueId = id("hue");
+		const Id alphaId = id("alpha");
+		if (!visible)
+		{
+			releaseKeyboardCapture(hexId);
+			for (Id control : { hexId, svId, hueId, alphaId })
+				releaseMouseCapture(control);
+			popId();
+			return false;
+		}
+
+		auto& state = impl->pickers[svId];
+		const Color before = color;
+		state.sync(color);
+		const Rect plane{ origin.x, origin.y, width, height };
+		const Rect hue{ origin.x, plane.bottom() + 20, width, 10 };
+		const Rect alpha{ origin.x, hue.y + 26, width, 10 };
+		const Rect hex{ origin.x, plane.bottom() + 76, width - (showPreview ? 44 : 0), fieldHeight };
+		const auto trackHit = [&](Rect track)
+		{
+			return hitTest({ track.x - 8, track.y - 7, track.width + 16, 24 });
+		};
+		const Vec2 mouse = mousePosition();
+		const Vec2 marker{ plane.x + width * state.saturation, plane.y + height * (1 - state.brightness) };
+		if (colorDrag(svId, hitTest(plane) || hitTest({ marker.x - 9, marker.y - 9, 18, 18 })))
+		{
+			state.saturation = std::clamp((mouse.x - plane.x) / plane.width, 0.0f, 1.0f);
+			state.brightness = 1 - std::clamp((mouse.y - plane.y) / height, 0.0f, 1.0f);
+			state.update(color);
+		}
+		if (colorDrag(hueId, trackHit(hue)))
+		{
+			state.hue = 6 * std::clamp((mouse.x - hue.x) / width, 0.0f, 1.0f);
+			state.update(color);
+		}
+		if (colorDrag(alphaId, trackHit(alpha)))
+			color.a = std::clamp((mouse.x - alpha.x) / width, 0.0f, 1.0f);
+
+		editHex(svId, color, hex);
+
+		const Color white{ 1, 1, 1 };
+		const Color black{};
+		const Color clear{ 0, 0, 0, 0 };
+		const Color pure = state.tint();
+		fillRect(plane, Gradient{ white, pure, pure, white });
+		fillRect(plane, Gradient{ clear, clear, black, black });
+		for (int i = 0; i < 6; ++i)
+		{
+			const Color a = hueStops[i];
+			const Color b = hueStops[i + 1];
+			fillRect({ hue.x + width * i / 6, hue.y, width / 6, hue.height }, Gradient{ a, b, b, a });
+		}
+
+		const auto handle = [&](Vec2 center, float radius)
+		{
+			fillCircle(center + Vec2{ 1, 2 }, radius + 7, Color::hex(0, 0.75f), clear);
+			fillCircle(center, radius, white);
+		};
+		handle({ plane.x + width * state.saturation, plane.y + height * (1 - state.brightness) }, 9);
+		const float hueX = hue.x + width * state.hue / 6;
+		fillRect({ hueX - 8, hue.y - 7, 16, 26 }, Color::hex(0, 0.24f), 8);
+		fillRect({ hueX - 7, hue.y - 7, 14, 24 }, white, 7);
+		fillRect({ hueX - 3.5f, hue.y - 3.5f, 7, 17 }, pure, 3.5f);
+
+		if (showPreview)
+		{
+			const Rect preview{ hex.right() + 8, hex.y, 36, fieldHeight };
+			fillRect(preview, impl->theme.colors.border, 4);
+			fillRect({ preview.x + 1, preview.y + 1, preview.width - 2, preview.height - 2 }, color, 3);
+		}
+		fillRect(alpha, Color::hex(0xCCCCCC));
+		const int cells = std::max(1, static_cast<int>(width / 5));
+		const float cell = width / cells;
+		for (int i = 0; i < cells; ++i)
+			fillRect({ alpha.x + i * cell, alpha.y + (i % 2) * 5, cell, 5 }, Color::hex(0x999999));
+		const Color transparent{ color.r, color.g, color.b, 0 };
+		const Color opaque{ color.r, color.g, color.b, 1 };
+		fillRect(alpha, Gradient{ transparent, opaque, opaque, transparent });
+		handle({ alpha.x + width * color.a, alpha.y + 5 }, 8);
+		popId();
+		return before.r != color.r || before.g != color.g || before.b != color.b || before.a != color.a;
+	}
+
 	struct Context::NumericInput
 	{
 		double value;
@@ -1923,17 +2266,19 @@ namespace orbis
 		return editField(key, value, placeholder, nullptr);
 	}
 
-	bool Context::editField(std::string_view key, std::string& buffer, std::string_view placeholder, NumericInput* number)
+	bool Context::editField(std::string_view key, std::string& buffer, std::string_view placeholder, NumericInput* number,
+		const Rect* hexField)
 	{
 		const auto& theme = impl->theme;
 		const auto& colors = theme.colors;
 		const auto& font = impl->font;
-		const float height = std::max(28.0f, font.lineHeight + theme.spacing.framePadding.y * 2);
+		const float height = hexField ? hexField->height : std::max(28.0f, font.lineHeight + theme.spacing.framePadding.y * 2);
 		const Vec2 origin = impl->cursorPosition;
 		const float available = contentRegionAvail().x;
 		const float width = number ? std::min(112.0f, available) : available;
-		const Rect field{ origin.x + available - width, origin.y, width, height };
-		advanceCursor({ available, height });
+		const Rect field = hexField ? *hexField : Rect{ origin.x + available - width, origin.y, width, height };
+		if (!hexField)
+			advanceCursor({ available, height });
 		const Id fieldId = id(key);
 		const Rect clip = impl->currentClip();
 		const float pad = std::max(2.0f, theme.spacing.framePadding.x);
@@ -2076,6 +2421,18 @@ namespace orbis
 			{
 				const auto start = std::min(edit.caret, edit.anchor);
 				const auto length = std::max(edit.caret, edit.anchor) - start;
+				if (hexField)
+				{
+					if (input.size() + value.size() - length > 7)
+						return;
+					char candidate[7];
+					auto end = std::copy_n(value.begin(), start, candidate);
+					end = std::copy(input.begin(), input.end(), end);
+					end = std::copy(value.begin() + start + length, value.end(), end);
+					const auto first = candidate + (end != candidate && *candidate == '#');
+					if (end - first > 6 || std::string_view(first, end - first).find_first_not_of("0123456789abcdefABCDEF") != std::string_view::npos)
+						return;
+				}
 				if (number && !number->accept(value, start, length, input))
 					return;
 				if (std::string_view(value).substr(start, length) != input)
@@ -2106,7 +2463,7 @@ namespace orbis
 					paste = impl->readClipboard();
 				const std::string_view input = ctrl ? std::string_view(paste) : textInput();
 				const auto control = [](unsigned char ch) { return ch < 32 || ch == 127; };
-				if (!number && std::any_of(input.begin(), input.end(), control))
+				if (!number && !hexField && std::any_of(input.begin(), input.end(), control))
 				{
 					if (!ctrl)
 						paste.assign(input);

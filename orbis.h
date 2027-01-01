@@ -398,6 +398,10 @@ namespace orbis
 		{
 			return sidebar(key, selected, std::span<const std::uint32_t>(icons));
 		}
+		bool colorPicker(std::string_view label, Color& color);
+		bool checkbox(std::string_view label, bool& value, Color& color);
+		bool toggle(std::string_view label, bool& value, Color& color);
+		bool inlineColorPicker(std::string_view key, Color& color, float height = 144.0f);
 		bool inputText(std::string_view key, std::string& value, std::string_view placeholder = {});
 		bool inputInt(std::string_view label, int& value, int minValue = std::numeric_limits<int>::lowest(),
 			int maxValue = (std::numeric_limits<int>::max)(), int step = 1);
@@ -520,7 +524,8 @@ namespace orbis
 		};
 
 		struct NumericInput;
-		bool editField(std::string_view key, std::string& buffer, std::string_view placeholder, NumericInput* number);
+		bool editField(std::string_view key, std::string& buffer, std::string_view placeholder, NumericInput* number,
+			const Rect* hexField = nullptr);
 		ButtonState buttonBehavior(Rect rect, std::string_view key);
 		template <typename T>
 		bool slider(std::string_view label, T& value, T minValue, T maxValue,
@@ -531,6 +536,11 @@ namespace orbis
 		int navigationBehavior(std::string_view key, int& selected, Rect first, float step, int count, bool vertical);
 		void drawIcon(Rect rect, const Glyph& glyph, Color color);
 		void fieldText(Rect bounds, std::string_view value, Color color);
+		void drawBoolean(Rect frame, bool value, bool isSwitch, ButtonState state);
+		bool pickerBody(std::string_view key, Color& color, float height, bool preview);
+		void editHex(Id stateId, Color& color, Rect hex);
+		bool colorDrag(Id control, bool hovered);
+		bool colorRow(std::string_view label, Color& color, bool* value, bool isSwitch);
 		bool booleanControl(std::string_view label, bool& value, bool isSwitch);
 		bool buttonFrame(Rect rect, std::string_view key, const Theme& theme, bool& clicked);
 		bool textButton(Rect rect, std::string_view label, const Font& font, Texture texture,

@@ -122,7 +122,7 @@ namespace
 		return "assets\\fonts\\lucide.ttf";
 	}
 
-	void showDemoWindow(orbis::Context& ui)
+	void showDemoWindow(orbis::Context& ui, orbis::Theme& theme)
 	{
 		static std::string profile;
 		static int page = 0;
@@ -174,9 +174,25 @@ namespace
 		}
 		else if (page == 1)
 		{
-			ui.text("appearance");
-			ui.sliderInt("opacity", opacity, 0, 100, "%");
-			ui.sliderFloat("spacing", spacing, 0.0f, 16.0f, " px", 1);
+			static bool customText = false;
+			static auto textColor = theme.colors.text;
+			static int appearanceTab = 0;
+			ui.tabs("appearance", appearanceTab, { "colours", "layout" });
+			if (appearanceTab == 0)
+			{
+				bool changed = ui.colorPicker("accent color", theme.colors.accent);
+				changed |= ui.toggle("custom text", customText, textColor);
+				if (changed)
+				{
+					theme.colors.text = customText ? textColor : orbis::Color::hex(0xFFFFFF);
+					ui.setTheme(theme);
+				}
+			}
+			else
+			{
+				ui.sliderInt("opacity", opacity, 0, 100, "%");
+				ui.sliderFloat("spacing", spacing, 0.0f, 16.0f, " px", 1);
+			}
 		}
 		else
 		{
@@ -242,7 +258,7 @@ int main()
 			.buttonActive = orbis::Color::hex(0x4A4A4A),
 			.accent = orbis::Color::hex(0x7B8FCB)
 		},
-		.rounding = { .frame = 6.0f },
+		.rounding = { .frame = 6.0f, .popup = 10.0f },
 		.spacing = { .windowPadding = { 1.0f, 1.0f } }
 	};
 	ui.setTheme(theme);
@@ -294,7 +310,7 @@ int main()
 		}
 
 		ui.newFrame();
-		showDemoWindow(ui);
+		showDemoWindow(ui, theme);
 		ui.render();
 
 		deviceContext->OMSetRenderTargets(1, renderTarget.GetAddressOf(), nullptr);
