@@ -76,7 +76,7 @@ namespace orbis
 			UINT height = 0;
 		};
 		bool createGlassPipeline();
-		bool drawGlass(const BackdropSource& source, const Backdrop& glass, const DrawCommand& command,
+		bool drawGlass(BackdropSource& source, const Backdrop& glass, const DrawCommand& command,
 			const D3D11_VIEWPORT& viewport, const D3D11_RECT& scissor);
 		bool runPasses(std::span<const RenderCommand> commands, ID3D11RenderTargetView* output);
 		struct EffectState;
@@ -85,7 +85,8 @@ namespace orbis
 		template<typename Submit>
 		bool withState(bool targets, bool effects, bool blur, Submit&& render);
 		bool prepare(const DrawData& data);
-		void submit(const DrawData& data);
+		void bindCommonState();
+		void submit(const DrawData& data, bool reuseGeometry = false);
 		bool createDeviceObjects();
 		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> createTextureView(
 			const std::uint8_t* pixels, UINT width, UINT height);

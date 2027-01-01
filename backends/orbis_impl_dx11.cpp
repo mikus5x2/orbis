@@ -124,6 +124,8 @@ namespace orbis
 	struct D3D11Backend::EffectState
 	{
 		EffectConstants constants{};
+		D3D11_VIEWPORT viewport{};
+		Vec2 size{};
 		ID3D11ShaderResourceView* source = nullptr;
 		EffectBlend blend = EffectBlend::over;
 		bool bound = false;
@@ -182,7 +184,10 @@ namespace orbis
 	void D3D11Backend::drawFinalPass(const DrawData& data)
 	{
 		if (prepare(data))
+		{
+			bindCommonState();
 			submit(data);
+		}
 	}
 
 	void D3D11Backend::bindTarget(ID3D11RenderTargetView* target)
@@ -308,6 +313,7 @@ namespace orbis
 		if (prepare(data))
 			withState(false, false, false, [&](ID3D11RenderTargetView*)
 			{
+				bindCommonState();
 				submit(data);
 				return true;
 			});
@@ -321,6 +327,9 @@ namespace orbis
 		Microsoft::WRL::ComPtr<ID3D11DepthStencilView> depth;
 		Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
 		ID3D11Buffer* buffers[2]{};
+		ID3D11Buffer* boundKernel = nullptr;
+		bool constantsBound = false;
+		bool captureBound = false;
 		D3D11_TEXTURE2D_DESC desc{};
 
 		explicit BackdropSource(ID3D11DeviceContext* dc) : context(dc)
@@ -343,7 +352,8 @@ namespace orbis
 
 		~BackdropSource()
 		{
-			context->PSSetConstantBuffers(kBlurSlot, 2, buffers);
+			if (constantsBound)
+				context->PSSetConstantBuffers(kBlurSlot, 2, buffers);
 			for (auto* buffer : buffers)
 				if (buffer)
 					buffer->Release();
@@ -353,7 +363,18 @@ namespace orbis
 		}
 	};
 
-	void D3D11Backend::submit(const DrawData& data)
+	void D3D11Backend::bindCommonState()
+	{
+		deviceContext->RSSetState(rasterizerState.Get());
+		deviceContext->OMSetDepthStencilState(depthStencilState.Get(), 0);
+		deviceContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		deviceContext->GSSetShader(nullptr, nullptr, 0);
+		deviceContext->HSSetShader(nullptr, nullptr, 0);
+		deviceContext->DSSetShader(nullptr, nullptr, 0);
+		deviceContext->PSSetSamplers(0, 1, samplerState.GetAddressOf());
+	}
+
+	void D3D11Backend::submit(const DrawData& data, bool reuseGeometry)
 	{
 		if (collectingStats)
 		{
@@ -362,31 +383,24 @@ namespace orbis
 			stats.commands += data.commands.size();
 		}
 		const D3D11_VIEWPORT viewport{ 0.0f, 0.0f, data.displaySize.x, data.displaySize.y, 0.0f, 1.0f };
-		deviceContext->RSSetViewports(1, &viewport);
-		deviceContext->RSSetState(rasterizerState.Get());
-		deviceContext->OMSetBlendState(blendState.Get(), nullptr, 0xFFFFFFFF);
-		deviceContext->OMSetDepthStencilState(depthStencilState.Get(), 0);
-
-		const UINT stride = sizeof(Vertex);
-		const UINT offset = 0;
-
-		deviceContext->IASetInputLayout(inputLayout.Get());
-		deviceContext->IASetVertexBuffers(0, 1, vertexBuffer.GetAddressOf(), &stride, &offset);
-		deviceContext->IASetIndexBuffer(indexBuffer.Get(), compactIndices(data) ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT, 0);
-		deviceContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-		deviceContext->VSSetShader(vertexShader.Get(), nullptr, 0);
-		deviceContext->VSSetConstantBuffers(0, 1, constantBuffer.GetAddressOf());
-		deviceContext->GSSetShader(nullptr, nullptr, 0);
-		deviceContext->HSSetShader(nullptr, nullptr, 0);
-		deviceContext->DSSetShader(nullptr, nullptr, 0);
-		deviceContext->PSSetShader(pixelShader.Get(), nullptr, 0);
-		deviceContext->PSSetSamplers(0, 1, samplerState.GetAddressOf());
+		if (!reuseGeometry)
+		{
+			const UINT stride = sizeof(Vertex);
+			const UINT offset = 0;
+			deviceContext->RSSetViewports(1, &viewport);
+			deviceContext->IASetInputLayout(inputLayout.Get());
+			deviceContext->IASetVertexBuffers(0, 1, vertexBuffer.GetAddressOf(), &stride, &offset);
+			deviceContext->IASetIndexBuffer(indexBuffer.Get(), compactIndices(data) ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT, 0);
+			deviceContext->VSSetShader(vertexShader.Get(), nullptr, 0);
+			deviceContext->VSSetConstantBuffers(0, 1, constantBuffer.GetAddressOf());
+		}
 
 		const LONG width = static_cast<LONG>(data.displaySize.x);
 		const LONG height = static_cast<LONG>(data.displaySize.y);
 		D3D11_RECT lastScissor{};
 		ID3D11ShaderResourceView* lastView = nullptr;
-		bool premultiplied = false;
+		ID3D11PixelShader* lastShader = nullptr;
+		ID3D11BlendState* lastBlend = nullptr;
 		bool hasScissor = false;
 		std::optional<BackdropSource> backdrop;
 
@@ -413,10 +427,10 @@ namespace orbis
 				if (backdrop && backdrop->texture && drawGlass(*backdrop, glass, command, viewport, scissor))
 				{
 					lastView = nullptr;
-					hasScissor = false;
-					premultiplied = false;
-					deviceContext->PSSetShader(pixelShader.Get(), nullptr, 0);
-					deviceContext->OMSetBlendState(blendState.Get(), nullptr, 0xFFFFFFFF);
+					lastScissor = scissor;
+					hasScissor = true;
+					lastShader = glassShader.Get();
+					lastBlend = targetBlendState.Get();
 					continue;
 				}
 				if (glass.style.opacity == 0)
@@ -445,12 +459,20 @@ namespace orbis
 
 			if (lastView != view)
 			{
-				if (premultiplied != isTarget)
+				auto* shader = isTarget ? targetShader.Get() : pixelShader.Get();
+				auto* blend = isTarget ? targetBlendState.Get() : blendState.Get();
+				if (lastShader != shader)
 				{
-					deviceContext->PSSetShader(isTarget ? targetShader.Get() : pixelShader.Get(), nullptr, 0);
-					deviceContext->OMSetBlendState(isTarget ? targetBlendState.Get() : blendState.Get(), nullptr, 0xFFFFFFFF);
-					premultiplied = isTarget;
+					deviceContext->PSSetShader(shader, nullptr, 0);
+					lastShader = shader;
 				}
+				if (lastBlend != blend)
+				{
+					deviceContext->OMSetBlendState(blend, nullptr, 0xFFFFFFFF);
+					lastBlend = blend;
+				}
+				if (backdrop)
+					backdrop->captureBound = false;
 				deviceContext->PSSetShaderResources(0, 1, &view);
 				lastView = view;
 			}
@@ -461,7 +483,7 @@ namespace orbis
 		}
 	}
 
-	bool D3D11Backend::drawGlass(const BackdropSource& source, const Backdrop& glass, const DrawCommand& command,
+	bool D3D11Backend::drawGlass(BackdropSource& source, const Backdrop& glass, const DrawCommand& command,
 		const D3D11_VIEWPORT& viewport, const D3D11_RECT& scissor)
 	{
 		const auto& style = glass.style;
@@ -522,8 +544,12 @@ namespace orbis
 		std::memcpy(mapped.pData, &constants, sizeof(constants));
 		deviceContext->Unmap(glassConstants.Get(), 0);
 
-		ID3D11ShaderResourceView* empty = nullptr;
-		deviceContext->PSSetShaderResources(0, 1, &empty);
+		if (source.captureBound)
+		{
+			ID3D11ShaderResourceView* empty = nullptr;
+			deviceContext->PSSetShaderResources(0, 1, &empty);
+		}
+		source.captureBound = !blur;
 		const D3D11_BOX region{ x, y, 0, right, bottom, 1 };
 		deviceContext->CopySubresourceRegion(copy.texture.Get(), 0, 0, 0, 0, source.texture.Get(), 0, &region);
 		if (collectingStats)
@@ -531,8 +557,13 @@ namespace orbis
 			++stats.backdropCopies;
 			stats.backdropPixels += std::uint64_t(width) * height;
 		}
-		ID3D11Buffer* buffers[]{ blurKernel.Get(), glassConstants.Get() };
-		deviceContext->PSSetConstantBuffers(kBlurSlot, 2, buffers);
+		if (!source.constantsBound || source.boundKernel != blurKernel.Get())
+		{
+			ID3D11Buffer* buffers[]{ blurKernel.Get(), glassConstants.Get() };
+			deviceContext->PSSetConstantBuffers(kBlurSlot, 2, buffers);
+			source.boundKernel = blurKernel.Get();
+			source.constantsBound = true;
+		}
 		deviceContext->PSSetShaderResources(0, 1, copy.view.GetAddressOf());
 		if (blur)
 		{
@@ -763,7 +794,11 @@ namespace orbis
 
 		return withState(true, effects, blur, [&](ID3D11RenderTargetView* target)
 		{
-			return (!output || target) && runPasses(commands, target);
+			if (output && !target)
+				return false;
+			if (geometry || effects)
+				bindCommonState();
+			return runPasses(commands, target);
 		});
 	}
 
@@ -806,8 +841,8 @@ namespace orbis
 					continue;
 				if (uploaded != &data && !prepare(data))
 					return false;
+				submit(data, uploaded == &data && !state.bound);
 				uploaded = &data;
-				submit(data);
 				state.bound = false;
 			}
 		}
@@ -851,14 +886,7 @@ namespace orbis
 		if (!state.bound)
 		{
 			deviceContext->IASetInputLayout(nullptr);
-			deviceContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-			deviceContext->RSSetState(rasterizerState.Get());
-			deviceContext->OMSetDepthStencilState(depthStencilState.Get(), 0);
 			deviceContext->VSSetShader(effectVertexShader.Get(), nullptr, 0);
-			deviceContext->GSSetShader(nullptr, nullptr, 0);
-			deviceContext->HSSetShader(nullptr, nullptr, 0);
-			deviceContext->DSSetShader(nullptr, nullptr, 0);
-			deviceContext->PSSetSamplers(0, 1, samplerState.GetAddressOf());
 			deviceContext->PSSetConstantBuffers(kEffectSlot, 1, effectConstants.GetAddressOf());
 		}
 		if (!state.bound || blur != state.blur)
@@ -866,9 +894,17 @@ namespace orbis
 		if (blur && (!state.bound || !state.blur || kernelChanged))
 			deviceContext->PSSetConstantBuffers(kBlurSlot, 1, blurKernel.GetAddressOf());
 		state.blur = blur;
-		const D3D11_RECT clip{ 0, 0, static_cast<LONG>(size.x), static_cast<LONG>(size.y) };
-		deviceContext->RSSetViewports(1, &viewport);
-		deviceContext->RSSetScissorRects(1, &clip);
+		if (!state.bound || std::memcmp(&viewport, &state.viewport, sizeof(viewport)) != 0)
+		{
+			deviceContext->RSSetViewports(1, &viewport);
+			state.viewport = viewport;
+		}
+		if (!state.bound || state.size != size)
+		{
+			const D3D11_RECT clip{ 0, 0, static_cast<LONG>(size.x), static_cast<LONG>(size.y) };
+			deviceContext->RSSetScissorRects(1, &clip);
+			state.size = size;
+		}
 		if (!state.bound || state.blend != effect.blend)
 		{
 			ID3D11BlendState* blend = nullptr;
