@@ -134,7 +134,7 @@ namespace
 		static bool showCounter = true;
 		static bool allowNegative = false;
 
-		if (!ui.beginWindow("orbis demo", { 60.0f, 60.0f, 440.0f, 340.0f }))
+		if (!ui.beginWindow("orbis demo", { 60.0f, 60.0f, 440.0f, 360.0f }))
 			return;
 
 		ui.beginHorizontal();
@@ -147,7 +147,9 @@ namespace
 			if (tab == 0)
 			{
 				ui.beginSection("profile", lucide::kUser);
+				ui.beginSettingRow("name", 180.0f);
 				ui.inputText("profile", profile, "profile name");
+				ui.endSettingRow();
 				ui.endSection();
 
 				ui.beginSection("preferences", lucide::kSettings);
@@ -207,7 +209,9 @@ namespace
 		else
 		{
 			ui.beginSection("settings", lucide::kSettings);
-			ui.label("renderer", "d3d11");
+			ui.beginSettingRow("renderer", 112.0f, 16.0f);
+			ui.label("d3d11");
+			ui.endSettingRow();
 			ui.inputInt("opacity", opacity, 0, 100);
 			ui.inputFloat("spacing", spacing, 0.0f, 16.0f, 0.5f, 1);
 			ui.combo("quality", quality, { "low", "medium", "high", "ultra" });

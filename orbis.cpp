@@ -367,6 +367,13 @@ namespace orbis
 			std::size_t command;
 		};
 
+		struct SettingRow
+		{
+			SavedState saved;
+			Vec2 size;
+		};
+
+		std::vector<SettingRow> settingRows;
 		std::vector<SectionState> sections;
 
 		struct PopupState
@@ -846,6 +853,7 @@ namespace orbis
 		impl->wheelConsumed = false;
 		impl->containerStack.clear();
 		impl->sections.clear();
+		impl->settingRows.clear();
 		impl->alignmentStack.clear();
 		impl->layoutStack.clear();
 		impl->layoutStack.push_back(impl->makeLayout(
@@ -1496,6 +1504,9 @@ namespace orbis
 
 	bool Context::booleanControl(std::string_view label, bool& value, bool isSwitch)
 	{
+		if (!impl->sections.empty() && impl->layoutStack.size() == impl->sections.back().saved.layoutStackSize + 1)
+			return settingControl(label, nullptr, &value, isSwitch);
+
 		const Vec2 caption = measureText(label);
 		const float height = std::max(16.0f, impl->font.lineHeight);
 		const float width = isSwitch ? height * 1.8f : height;
@@ -1932,40 +1943,41 @@ namespace orbis
 
 	bool Context::colorPicker(std::string_view label, Color& color)
 	{
-		return colorRow(label, color, nullptr, false);
+		return settingControl(label, &color, nullptr, false);
 	}
 
 	bool Context::checkbox(std::string_view label, bool& value, Color& color)
 	{
-		return colorRow(label, color, &value, false);
+		return settingControl(label, &color, &value, false);
 	}
 
 	bool Context::toggle(std::string_view label, bool& value, Color& color)
 	{
-		return colorRow(label, color, &value, true);
+		return settingControl(label, &color, &value, true);
 	}
 
-	bool Context::colorRow(std::string_view label, Color& color, bool* value, bool isSwitch)
+	bool Context::settingControl(std::string_view label, Color* swatchColor, bool* value, bool isSwitch)
 	{
 		const float height = std::max(24.0f, impl->font.lineHeight);
 		const Vec2 origin = impl->cursorPosition;
 		const Rect row{ origin.x, origin.y, contentRegionAvail().x, height };
 		advanceCursor({ row.width, height });
 		const Rect clip = impl->currentClip();
-		const bool visible = row.width >= 26 && clip.width > 0 && clip.height > 0 &&
+		const bool visible = row.width > 0 && clip.width > 0 && clip.height > 0 &&
 			Impl::visible(impl->toPixels(row), clip);
 		if (!visible && !activeId())
 			return false;
 
 		const float center = row.y + height * 0.5f;
+		const float gap = std::max(0.0f, impl->itemSpacing.x);
+		const float controlWidth = value ? (isSwitch ? 32.0f : 18.0f) : 0.0f;
+		const bool showSwatch = swatchColor && row.width >= 26 + (value ? controlWidth + gap : 0);
 		const Rect swatch{ row.right() - 26, center - 9, 26, 18 };
-		const float gap = impl->itemSpacing.x;
-		float labelRight = swatch.x - gap;
+		float labelRight = showSwatch ? swatch.x - gap : row.right();
 		bool changed = false;
 		if (value)
 		{
-			const float width = isSwitch ? 32.0f : 18.0f;
-			const Rect control{ labelRight - width, center - 9, width, 18 };
+			const Rect control{ labelRight - controlWidth, center - 9, controlWidth, 18 };
 			const auto state = buttonBehavior(visible && control.x >= row.x
 				? Rect{ row.x, row.y, control.right() - row.x, height } : Rect{}, label);
 			if (state.clicked)
@@ -1978,14 +1990,19 @@ namespace orbis
 			labelRight = control.x - gap;
 		}
 
+		const auto& colors = impl->theme.colors;
+		if (visible)
+			fieldText({ row.x, row.y, labelRight - row.x, height }, label, colors.text);
+		if (!swatchColor)
+			return changed;
+
+		Color& color = *swatchColor;
 		pushId(label);
-		const auto button = buttonBehavior(visible ? swatch : Rect{}, "swatch");
+		const auto button = buttonBehavior(visible && showSwatch ? swatch : Rect{}, "swatch");
 		const Id popupId = id("color popup");
 		popId();
-		if (!visible)
-			return false;
-		const auto& colors = impl->theme.colors;
-		fieldText({ row.x, row.y, labelRight - row.x, height }, label, colors.text);
+		if (!visible || !showSwatch)
+			return changed;
 		if (button.clicked)
 			openPopup(popupId);
 		auto popup = std::find_if(impl->popups.begin(), impl->popups.end(),
@@ -3250,6 +3267,45 @@ namespace orbis
 		impl->restoreState(state.saved);
 		advanceCursor({ state.rect.width, state.rect.height });
 		drawScrollIndicator(*this, state.contentRect, contentHeight, scrollY, maxScroll, impl->theme);
+	}
+
+	void Context::beginSettingRow(std::string_view label, float controlWidth, float height)
+	{
+		const auto& theme = impl->theme;
+		const Vec2 origin = impl->cursorPosition;
+		const float width = contentRegionAvail().x;
+		if (height <= 0)
+			height = std::max(28.0f, impl->font.lineHeight + theme.spacing.framePadding.y * 2);
+		height = std::max(height, impl->font.lineHeight);
+		const float gap = std::max(0.0f, impl->itemSpacing.x);
+		const float available = label.empty() ? width : width - std::min(width * 0.4f, 64.0f + gap);
+		const float right = std::clamp(controlWidth, 0.0f, available);
+		const Rect caption{ origin.x, origin.y, width - right - gap, height };
+		const Rect clip = impl->currentClip();
+		if (clip.width > 0 && clip.height > 0 && Impl::visible(impl->toPixels(caption), clip))
+			fieldText(caption, label, theme.colors.text);
+
+		impl->settingRows.push_back({ impl->saveState(), { width, height } });
+		const Vec2 start{ origin.x + width - right, origin.y };
+		const float top = start.y + impl->activeScrollY();
+		const Rect region{ start.x, top, right, std::max(0.0f, impl->contentRegion.bottom() - top) };
+		impl->contentRegion = region;
+		impl->cursorPosition = start;
+		pushId(label);
+		pushAlignment(Align::right);
+		pushClipRect({ start.x, start.y, right, std::max(0.0f, clip.bottom() / impl->scale - start.y) });
+		impl->layoutStack.push_back(impl->makeLayout(Impl::LayoutDirection::vertical, start, {}, region));
+	}
+
+	void Context::endSettingRow()
+	{
+		if (impl->settingRows.empty())
+			return;
+		const auto row = impl->settingRows.back();
+		impl->settingRows.pop_back();
+		const float height = std::max(row.size.y, impl->layoutStack.back().extent.y);
+		impl->restoreState(row.saved);
+		advanceCursor({ row.size.x, height });
 	}
 
 	void Context::beginSection(std::string_view title, std::uint32_t icon)

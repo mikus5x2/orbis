@@ -455,6 +455,8 @@ namespace orbis
 		void endOverlay();
 		bool beginChild(std::string_view id, Vec2 size);
 		void endChild();
+		void beginSettingRow(std::string_view label, float controlWidth = 112.0f, float height = 0.0f);
+		void endSettingRow();
 		void beginSection(std::string_view title, std::uint32_t icon = 0);
 		void endSection();
 		void beginGroup();
@@ -544,7 +546,7 @@ namespace orbis
 		bool pickerBody(std::string_view key, Color& color, float height, bool preview);
 		void editHex(Id stateId, Color& color, Rect hex);
 		bool colorDrag(Id control, bool hovered);
-		bool colorRow(std::string_view label, Color& color, bool* value, bool isSwitch);
+		bool settingControl(std::string_view label, Color* swatchColor, bool* value, bool isSwitch);
 		bool booleanControl(std::string_view label, bool& value, bool isSwitch);
 		bool buttonFrame(Rect rect, std::string_view key, const Theme& theme, bool& clicked);
 		bool textButton(Rect rect, std::string_view label, const Font& font, Texture texture,
