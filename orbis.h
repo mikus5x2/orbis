@@ -445,6 +445,13 @@ namespace orbis
 		bool beginWindow(std::string_view title, Rect rect);
 		void endWindow();
 		bool isWindowFocused() const noexcept;
+		void tooltip(std::string_view title, std::string_view description = {}, std::uint32_t icon = 0,
+			float delay = 0.4f);
+		int contextMenu(std::string_view key, std::span<const std::string_view> actions, float width = 180.0f);
+		int contextMenu(std::string_view key, std::initializer_list<std::string_view> actions, float width = 180.0f)
+		{
+			return contextMenu(key, std::span<const std::string_view>(actions), width);
+		}
 		void openPopup(Id id);
 		void openPopup(std::string_view id);
 		bool beginPopup(Id id, Vec2 size);
@@ -537,6 +544,8 @@ namespace orbis
 		bool slider(std::string_view label, T& value, T minValue, T maxValue,
 			std::string_view suffix, int precision);
 		bool beginPopup(Id popupId, Vec2 size, Vec2 padding);
+		int popupOptions(std::size_t popupIndex, std::span<const std::string_view> items, int selected,
+			int rows, float height, bool opened);
 		bool choiceField(std::string_view key, int& selected, std::span<const std::string_view> items,
 			float width, bool showLabel);
 		int navigationBehavior(std::string_view key, int& selected, Rect first, float step, int count, bool vertical);

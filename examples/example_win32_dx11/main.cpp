@@ -154,8 +154,19 @@ namespace
 
 				ui.beginSection("preferences", lucide::kSettings);
 				ui.checkbox("show counter", showCounter);
+				ui.tooltip("show counter", "display the current value on the counter tab. right-click for more options.", lucide::kSearch);
+				switch (ui.contextMenu("counter actions", { "open counter", "reset counter", "toggle visibility" }))
+				{
+				case 0: tab = 1; break;
+				case 1: clicks = 0; break;
+				case 2: showCounter = !showCounter; break;
+				}
 				ui.toggle("allow negative values", allowNegative);
 				ui.sliderInt("opacity", opacity, 0, 100, "%");
+				ui.tooltip("opacity", "drag to adjust the percentage. right-click to restore the default.", lucide::kSearch);
+				const int action = ui.contextMenu("opacity actions", { "reset to 50%", "set to 100%" });
+				if (action >= 0)
+					opacity = action == 0 ? 50 : 100;
 				ui.combo("quality", quality, { "low", "medium", "high", "ultra" });
 				ui.endSection();
 			}

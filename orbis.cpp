@@ -384,6 +384,7 @@ namespace orbis
 			bool submitted = false;
 			int firstItem = 0;
 			int highlighted = 0;
+			Vec2 lastPointer;
 			Color originalColor;
 		};
 
@@ -653,6 +654,20 @@ namespace orbis
 		Rect toPixels(Rect rect) const noexcept
 		{
 			return { rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale };
+		}
+
+		Id tooltipId = 0;
+		std::uint64_t tooltipFrame = 0;
+		std::chrono::steady_clock::time_point tooltipStart;
+		std::string tooltipBody;
+
+		Rect lastItem() const noexcept
+		{
+			if (layoutStack.empty() || !layoutStack.back().hasItem)
+				return {};
+			const auto& layout = layoutStack.back();
+			return { layout.previousItemPosition.x, layout.previousItemPosition.y,
+				layout.previousItemSize.x, layout.previousItemSize.y };
 		}
 
 		Surface currentSurface() const noexcept
@@ -1766,49 +1781,11 @@ namespace orbis
 		if (!beginPopup(popupId, { width, menuHeight }, { 4, 4 }))
 			return false;
 
-		int& first = popup->firstItem;
-		int& focus = popup->highlighted;
-		if (state.clicked)
-			focus = valid ? selected : 0;
-		focus = std::clamp(focus, 0, count - 1);
-		const bool top = popup == impl->popups.end() - 1;
-		const int direction = top ? int(keyPressed(Key::down)) - int(keyPressed(Key::up)) : 0;
-		if (top)
-			setWantCaptureKeyboard(true);
-		if (direction || state.clicked)
-		{
-			focus = std::clamp(focus + direction, 0, count - 1);
-			first = std::clamp(first, focus - rows + 1, focus);
-		}
-		if (!impl->activeId && hitTest(popup->rect) && mouseWheel() != 0 && !impl->wheelConsumed)
-		{
-			first += mouseWheel() > 0 ? -1 : 1;
-			impl->wheelConsumed = true;
-		}
-		first = std::clamp(first, 0, count - rows);
-		focus = std::clamp(focus, first, first + rows - 1);
-		const Rect content = contentRegion();
-		const bool overItems = hitTest(content) && direction == 0;
-		int choice = top && keyPressed(Key::enter) ? focus : -1;
-		for (int i = first; i < first + rows; ++i)
-		{
-			const Rect item{ content.x, content.y + (i - first) * height, content.width, height };
-			pushId(i);
-			const auto option = buttonBehavior(item, {});
-			popId();
-			if (option.hovered || option.held || (!overItems && i == focus))
-				fillRect(item, option.held ? colors.buttonActive : colors.buttonHovered, rounding);
-			fieldText({ item.x + 5, item.y, item.width - 10, height }, items[i],
-				i == selected ? colors.accent : colors.text);
-			if (option.clicked)
-				choice = i;
-		}
+		const int choice = popupOptions(static_cast<std::size_t>(popup - impl->popups.begin()), items,
+			selected, rows, height, state.clicked);
 		const bool changed = choice >= 0 && choice != selected;
 		if (choice >= 0)
-		{
 			selected = choice;
-			closeCurrentPopup();
-		}
 		endPopup();
 		return changed;
 	}
@@ -3036,6 +3013,191 @@ namespace orbis
 				return it->scrollId == impl->focusedWindow;
 		}
 		return false;
+	}
+
+	void Context::tooltip(std::string_view title, std::string_view description, std::uint32_t icon, float delay)
+	{
+		const Rect target = impl->lastItem();
+		if (!impl->hasFont || title.empty() || activeId() || mouseButtonDown(MouseButton::right) ||
+			impl->popups.size() != impl->popupFrames.size() || !hitTest(target))
+			return;
+
+		const Id key = hashBytes(id(title), &target, sizeof(target));
+		if (key != impl->tooltipId || impl->tooltipFrame + 1 < impl->frameIndex)
+		{
+			impl->tooltipId = key;
+			impl->tooltipStart = impl->lastFrameTime;
+		}
+		impl->tooltipFrame = impl->frameIndex;
+		if (std::chrono::duration<float>(impl->lastFrameTime - impl->tooltipStart).count() < delay)
+			return;
+
+		const Vec2 display = impl->displaySize / impl->scale;
+		const float limit = std::min(288.0f, display.x - 40);
+		if (limit < 32 || display.y < 48)
+			return;
+		const Glyph* glyph = icon && impl->iconTexture.id ? findGlyph(impl->iconFont, icon) : nullptr;
+		const bool hasIcon = glyph && glyph->size.x > 0 && glyph->size.y > 0;
+		const float indent = hasIcon ? 23.0f : 0.0f;
+		const float line = std::max(16.0f, impl->font.lineHeight);
+		float width = std::min(limit, measureText(title).x + indent);
+		auto& body = impl->tooltipBody;
+		body.clear();
+		GlyphLookup lookup{ impl->font };
+		for (std::size_t start = 0; start < description.size();)
+		{
+			std::size_t end = start;
+			std::size_t space = start;
+			float length = 0;
+			float atSpace = 0;
+			while (end < description.size() && description[end] != '\n')
+			{
+				if (description[end] == ' ')
+				{
+					space = end;
+					atSpace = length;
+				}
+				auto next = end;
+				const auto* letter = lookup(decodeUtf8(description, next));
+				const float advance = letter ? letter->advance : 0;
+				if (length + advance > limit && end != start)
+				{
+					if (space > start)
+					{
+						end = space;
+						length = atSpace;
+					}
+					break;
+				}
+				length += advance;
+				end = next;
+			}
+			width = std::max(width, std::min(length, limit));
+			body.append(description.substr(start, end - start));
+			start = end;
+			if (start < description.size() && description[start] == '\n')
+				++start;
+			while (start < description.size() && description[start] == ' ')
+				++start;
+			if (start < description.size())
+				body.push_back('\n');
+		}
+
+		const float height = std::min(display.y - 12, 20 + line + (body.empty() ? 0 : measureText(body).y + 6));
+		width += 28;
+		const Vec2 mouse = mousePosition();
+		const float x = std::clamp(mouse.x + 12, 6.0f, display.x - width - 6);
+		const float y = mouse.y + 20 + height <= display.y - 6 ? mouse.y + 20 :
+			std::max(6.0f, mouse.y - height - 12);
+		const Rect card{ x, y, width, height };
+		const auto& colors = impl->theme.colors;
+		beginOverlay({ x - 5, y - 5, width + 10, height + 12 });
+		fillRect({ x - 2, y + 2, width + 4, height + 3 }, Color::hex(0, 0.25f), 12);
+		fillRect(card, colors.border, 10);
+		fillRect({ x + 1, y + 1, width - 2, height - 2 }, colors.background, 9);
+		if (hasIcon)
+			drawIcon({ x + 14, y + 10 + (line - 16) * 0.5f, 16, 16 }, *glyph, colors.accent);
+		fieldText({ x + 14 + indent, y + 10, width - 28 - indent, line }, title, colors.text);
+		if (!body.empty())
+		{
+			pushClipRect({ x + 12, y + 10, width - 24, height - 18 });
+			Color muted = colors.text;
+			muted.a *= 0.76f;
+			text({ x + 14, y + 16 + line }, body, impl->font, impl->texture, muted);
+			popClipRect();
+		}
+		endOverlay();
+	}
+
+	int Context::contextMenu(std::string_view key, std::span<const std::string_view> actions, float width)
+	{
+		if (actions.empty() || (impl->popups.empty() && !mouseButtonPressed(MouseButton::right)))
+			return -1;
+		const Rect target = impl->lastItem();
+		if (target.width <= 0 || target.height <= 0 || !Impl::visible(impl->toPixels(target), impl->currentClip()))
+			return -1;
+		const Id menu = hashBytes(id(key), "context", 7);
+		const bool opened = mouseButtonPressed(MouseButton::right) && !activeId() && hitTest(target);
+		if (opened)
+		{
+			impl->focusedId = 0;
+			setWantCaptureMouse(true);
+			openPopup(menu);
+		}
+		const auto popup = std::find_if(impl->popups.begin(), impl->popups.end(),
+			[menu](const auto& entry) { return entry.id == menu; });
+		if (popup == impl->popups.end())
+			return -1;
+
+		const Vec2 display = impl->displaySize / impl->scale;
+		const float height = std::max(28.0f, impl->font.lineHeight + 10);
+		const int capacity = static_cast<int>((display.y - 10) / height);
+		const int rows = std::min({ static_cast<int>(actions.size()), capacity, 10 });
+		if (rows < 1 || display.x < 32)
+			return -1;
+		width = std::clamp(width, 32.0f, display.x);
+		if (!beginPopup(menu, { width, rows * height + 10 }, { 5, 5 }))
+			return -1;
+		const int result = popupOptions(static_cast<std::size_t>(popup - impl->popups.begin()), actions,
+			-1, rows, height, opened);
+		endPopup();
+		return result;
+	}
+
+	int Context::popupOptions(std::size_t popupIndex, std::span<const std::string_view> items,
+		int selected, int rows, float height, bool opened)
+	{
+		auto& popup = impl->popups[popupIndex];
+		const int count = static_cast<int>(items.size());
+		const auto& colors = impl->theme.colors;
+		const float rounding = std::min(4.0f, impl->theme.rounding.frame);
+		int& first = popup.firstItem;
+		int& focus = popup.highlighted;
+		if (opened)
+			focus = selected >= 0 && selected < count ? selected : 0;
+		focus = std::clamp(focus, 0, count - 1);
+		const bool top = popupIndex + 1 == impl->popups.size();
+		const int direction = top ? int(keyPressed(Key::down)) - int(keyPressed(Key::up)) : 0;
+		if (top)
+			setWantCaptureKeyboard(true);
+		if (direction || opened)
+		{
+			focus = std::clamp(focus + direction, 0, count - 1);
+			first = std::clamp(first, focus - rows + 1, focus);
+		}
+		if (!impl->activeId && hitTest(popup.rect) && mouseWheel() != 0 && !impl->wheelConsumed)
+		{
+			first += mouseWheel() > 0 ? -1 : 1;
+			impl->wheelConsumed = true;
+		}
+		first = std::clamp(first, 0, count - rows);
+		focus = std::clamp(focus, first, first + rows - 1);
+		const Rect content = contentRegion();
+		const Vec2 pointer = mousePosition();
+		if (!opened && !direction && hitTest(content) &&
+			(pointer != popup.lastPointer || mouseWheel() != 0 || mouseButtonPressed(MouseButton::left)))
+		{
+			const int row = static_cast<int>((pointer.y - content.y) / height);
+			focus = first + std::clamp(row, 0, rows - 1);
+		}
+		popup.lastPointer = pointer;
+		int choice = top && keyPressed(Key::enter) ? focus : -1;
+		for (int i = first; i < first + rows; ++i)
+		{
+			const Rect item{ content.x, content.y + (i - first) * height, content.width, height };
+			pushId(i);
+			const auto option = buttonBehavior(item, {});
+			popId();
+			if (i == focus)
+				fillRect(item, option.held ? colors.buttonActive : colors.buttonHovered, rounding);
+			fieldText({ item.x + 5, item.y, item.width - 10, height }, items[i],
+				i == selected ? colors.accent : colors.text);
+			if (option.clicked)
+				choice = i;
+		}
+		if (choice >= 0)
+			closeCurrentPopup();
+		return choice;
 	}
 
 	void Context::openPopup(Id popupId)
