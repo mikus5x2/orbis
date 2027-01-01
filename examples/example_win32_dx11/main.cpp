@@ -220,7 +220,7 @@ namespace
 				if (ui.iconButton("increment", lucide::kPlus))
 					++clicks;
 				ui.separator();
-				if (ui.iconButton("reset", lucide::kRotateCcw))
+				if (ui.button("reset"))
 					clicks = 0;
 				ui.endHorizontal();
 

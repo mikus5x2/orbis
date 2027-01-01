@@ -794,7 +794,7 @@ namespace orbis
 		Interaction interaction(Id widget, bool hovered, bool held, int selection = -1);
 		Color buttonColor(ButtonState state, const Theme::Colors& colors);
 		void drawHighlight(Rect bounds, Interaction motion, float rounding);
-		void glassField(Rect field, float hover, float focus);
+		void glassField(Rect field, float hover, float focus, const Theme& theme);
 		void accentGlow(Rect rect, float strength);
 
 		struct NumericInput;

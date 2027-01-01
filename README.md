@@ -153,7 +153,7 @@ The DX11 backend samples pixels already drawn to the current target. It captures
 
 `theme.glassPopups`, `theme.glassTooltips`, `theme.glassInputs` and `theme.liquidToggles` are independent and default to false. The demo enables all four. Open **appearance → glass** to preview glass inputs on the tint dropdown and numeric fields or hover over **glass tooltips** to preview a tooltip.
 
-`theme.glassInputs` covers text, numeric and hex fields, combo and dropdown buttons, the keybind button and its recording field. Each visible glass field captures its background before drawing its contents. Turn off glass inputs to keep solid buttons while retaining glass popup panels.
+`theme.glassInputs` covers regular and icon buttons, text, numeric and hex fields, combo and dropdown buttons, the keybind button and its recording field. Each visible glass control captures its background before drawing its contents. Turn off glass inputs to keep solid buttons while retaining glass popup panels. Open **home → counter** to compare the plus and minus icon buttons with the reset text button.
 
 Glass popups use `theme.colors.glass` with a soft directional highlight, subtle edge refraction and extra tint over high-contrast content. Set highlight and refraction to zero for a uniform tint over the filtered background. The existing `theme.liquidToggles` flag selects satin switches. Their tracks and animated thumbs use ordinary gradient geometry without backdrop copies or filter passes. Disabling motion fixes the popup light direction and snaps switches to their target.
 

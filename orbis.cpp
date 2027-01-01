@@ -1890,7 +1890,13 @@ namespace orbis
 		if (!state.visible)
 			return false;
 
-		fillRect(rect, buttonColor(state, theme.colors), theme.rounding.frame);
+		if (theme.glassInputs)
+		{
+			const auto t = interaction(state.id, state.hovered, state.held);
+			glassField(rect, t.hover, t.press, theme);
+		}
+		else
+			fillRect(rect, buttonColor(state, theme.colors), theme.rounding.frame);
 
 		return true;
 	}
@@ -2222,9 +2228,8 @@ namespace orbis
 		return choiceField(key, selected, items, width, false);
 	}
 
-	void Context::glassField(Rect field, float hover, float focus)
+	void Context::glassField(Rect field, float hover, float focus, const Theme& theme)
 	{
-		const auto& theme = impl->theme;
 		const auto& colors = theme.colors;
 		const float radius = std::min(theme.rounding.frame, field.height * 0.5f);
 		const Color tint = mix(colors.glass, colors.buttonHovered, hover);
@@ -2291,7 +2296,7 @@ namespace orbis
 		if (theme.glassInputs)
 		{
 			const auto t = interaction(state.id, state.hovered, state.held);
-			glassField(field, t.hover, open ? 1.0f : t.press);
+			glassField(field, t.hover, open ? 1.0f : t.press, theme);
 		}
 		else
 		{
@@ -3109,7 +3114,7 @@ namespace orbis
 		const bool focused = focusedId() == fieldId;
 		const auto fieldMotion = interaction(fieldId, hovered && !focused, focused);
 		if (theme.glassInputs)
-			glassField(field, fieldMotion.hover, fieldMotion.press);
+			glassField(field, fieldMotion.hover, fieldMotion.press, theme);
 		else
 		{
 			const float rounding = std::min(4.0f, theme.rounding.frame);
@@ -3780,7 +3785,7 @@ namespace orbis
 		if (impl->theme.glassInputs)
 		{
 			const auto t = interaction(state.id, state.hovered, state.held);
-			glassField(field, t.hover, open ? 1.0f : t.press);
+			glassField(field, t.hover, open ? 1.0f : t.press, impl->theme);
 		}
 		else
 			fillRect(field, buttonColor(state, colors), 5);
@@ -3877,7 +3882,7 @@ namespace orbis
 		const Rect cap{ keyArea.right() - capWidth, keyArea.y, capWidth, height };
 		caption({ left, keyArea.y, available - capWidth, height }, "key", colors.text, icons.keyboard);
 		if (impl->theme.glassInputs)
-			glassField(cap, hitTest(cap) ? 1.0f : 0.0f, popup->recording ? 1.0f : 0.0f);
+			glassField(cap, hitTest(cap) ? 1.0f : 0.0f, popup->recording ? 1.0f : 0.0f, impl->theme);
 		else
 			fillRect(cap, popup->recording ? colors.accent : colors.button, 5);
 		fieldText({ cap.x + 8, cap.y, cap.width - 16, height }, shortcut, colors.text);
