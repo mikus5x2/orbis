@@ -7,6 +7,7 @@
 #include <chrono>
 #include <type_traits>
 #include <cmath>
+#include <memory_resource>
 #include <numbers>
 #include <optional>
 #include <string>
@@ -659,7 +660,8 @@ namespace orbis
 			std::uint64_t lastFrame;
 		};
 
-		std::unordered_map<Id, AnimationEntry> animations;
+		std::pmr::unsynchronized_pool_resource animationPool{ std::pmr::pool_options{ 0, 128 } };
+		std::pmr::unordered_map<Id, AnimationEntry> animations{ &animationPool };
 		std::size_t animationsSeen = 0;
 		std::uint64_t lastInteractionFrame = 0;
 		Vec2 windowDragOffset;
