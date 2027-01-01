@@ -377,26 +377,6 @@ namespace orbis::detail
 			base + 4, base + 6, base + 7, base + 4, base + 7, base + 5 });
 	}
 
-	void addTexturedQuad(DrawData& data, Rect rect, Rect uv, std::uint32_t color)
-	{
-		const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
-		const float left = rect.x;
-		const float top = rect.y;
-		const float right = rect.right();
-		const float bottom = rect.bottom();
-		const float u0 = uv.x;
-		const float v0 = uv.y;
-		const float u1 = uv.right();
-		const float v1 = uv.bottom();
-
-		addVertex(data, { left, top }, { u0, v0 }, color);
-		addVertex(data, { right, top }, { u1, v0 }, color);
-		addVertex(data, { right, bottom }, { u1, v1 }, color);
-		addVertex(data, { left, bottom }, { u0, v1 }, color);
-
-		addQuadIndices(data, baseVertex);
-	}
-
 	void addImage(DrawData& data, Rect rect, std::uint32_t color)
 	{
 		addTexturedQuad(data, rect, { 0.0f, 0.0f, 1.0f, 1.0f }, color);

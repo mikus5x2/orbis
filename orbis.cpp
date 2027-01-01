@@ -56,19 +56,12 @@ namespace orbis
 			return hash;
 		}
 
-		std::uint32_t decodeUtf8(std::string_view text, std::size_t& index) noexcept
+		std::uint32_t decodeMultibyte(std::string_view text, std::size_t& index, std::uint32_t lead) noexcept
 		{
 			const auto byteAt = [&](std::size_t offset) noexcept -> std::uint32_t
 			{
 				return offset < text.size() ? static_cast<unsigned char>(text[offset]) : 0u;
 			};
-
-			const std::uint32_t lead = byteAt(index);
-			if (lead < 0x80u)
-			{
-				++index;
-				return lead;
-			}
 
 			if ((lead & 0xE0u) == 0xC0u && lead >= 0xC2u)
 			{
@@ -114,12 +107,17 @@ namespace orbis
 			return 0xFFFDu;
 		}
 
+		std::uint32_t decodeUtf8(std::string_view text, std::size_t& index) noexcept
+		{
+			const auto lead = static_cast<unsigned char>(text[index]);
+			if (lead >= 0x80u)
+				return decodeMultibyte(text, index, lead);
+			++index;
+			return lead;
+		}
+
 		const Glyph* findGlyph(const Font& font, std::uint32_t codepoint) noexcept
 		{
-			const auto index = codepoint - Font::Kerning::first;
-			if (index < Font::Kerning::count && index < font.glyphs.size() && font.glyphs[index].codepoint == codepoint)
-				return &font.glyphs[index];
-
 			const auto it = std::lower_bound(
 				font.glyphs.begin(), font.glyphs.end(), codepoint,
 				[](const Glyph& glyph, std::uint32_t value) noexcept { return glyph.codepoint < value; });
@@ -138,6 +136,8 @@ namespace orbis
 		struct GlyphLookup
 		{
 			const Font& font;
+			const std::size_t directCount = std::min<std::size_t>(font.glyphs.size(), Font::Kerning::count);
+			const Glyph* lastIndirect = nullptr;
 			std::optional<const Glyph*> fallback{};
 
 			float adjustment(std::uint32_t left, std::uint32_t right) const noexcept
@@ -156,13 +156,24 @@ namespace orbis
 				return glyph.advance + adjustment(glyph.codepoint, static_cast<unsigned char>(text[next]));
 			}
 
-			const Glyph* operator()(std::uint32_t codepoint)
+			const Glyph* lookupOther(std::uint32_t codepoint)
 			{
-				if (const auto* glyph = findGlyph(font, codepoint))
-					return glyph;
+				if (lastIndirect && lastIndirect->codepoint == codepoint)
+					return lastIndirect;
+				lastIndirect = findGlyph(font, codepoint);
+				if (lastIndirect)
+					return lastIndirect;
 				if (!fallback)
 					fallback = findFallbackGlyph(font);
 				return *fallback;
+			}
+
+			const Glyph* operator()(std::uint32_t codepoint)
+			{
+				const auto index = codepoint - Font::Kerning::first;
+				if (index < directCount && font.glyphs[index].codepoint == codepoint)
+					return &font.glyphs[index];
+				return lookupOther(codepoint);
 			}
 		};
 

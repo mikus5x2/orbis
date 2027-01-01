@@ -9,7 +9,17 @@ namespace orbis::detail
 	void addQuad(DrawData& data, Rect rect, std::uint32_t color, Vec2 whiteUv);
 	void addQuad(DrawData& data, Rect rect, const Gradient& gradient, Vec2 whiteUv);
 	void addGradientQuad(DrawData& data, Rect bounds, const Gradient& gradient, Rect quad, Vec2 whiteUv);
-	void addTexturedQuad(DrawData& data, Rect rect, Rect uv, std::uint32_t color);
+	inline void addTexturedQuad(DrawData& data, Rect rect, Rect uv, std::uint32_t color)
+	{
+		const auto base = static_cast<Index>(data.vertices.size());
+		data.vertices.insert(data.vertices.end(), {
+			{ { rect.x, rect.y }, { uv.x, uv.y }, color },
+			{ { rect.right(), rect.y }, { uv.right(), uv.y }, color },
+			{ { rect.right(), rect.bottom() }, { uv.right(), uv.bottom() }, color },
+			{ { rect.x, rect.bottom() }, { uv.x, uv.bottom() }, color }
+		});
+		data.indices.insert(data.indices.end(), { base, base + 1, base + 2, base, base + 2, base + 3 });
+	}
 	void addImage(DrawData& data, Rect rect, std::uint32_t color);
 	void addSegment(DrawData& data, Vec2 from, Vec2 to, std::uint32_t fromColor, std::uint32_t toColor,
 		float halfThickness, Vec2 whiteUv);
