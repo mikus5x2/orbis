@@ -18,8 +18,7 @@ namespace orbis::detail
 		constexpr int kMaxCornerSegments = 32;
 		constexpr int kMaxPathPoints = 4 * (kMaxCornerSegments + 1);
 
-		using PathBuffer = std::array<Vec2, kMaxPathPoints>;
-		using CornerTable = std::array<Vec2, kMaxCornerSegments + 1>;
+		using CornerTable = std::array<Vec2, kMaxPathPoints>;
 
 		struct PackedGradient
 		{
@@ -32,6 +31,19 @@ namespace orbis::detail
 		void addVertex(DrawData& data, Vec2 position, Vec2 uv, std::uint32_t color)
 		{
 			data.vertices.push_back({ position, uv, color });
+		}
+
+		Index* appendIndices(DrawData& data, std::size_t count)
+		{
+			const auto start = data.indices.size();
+			data.indices.resize(start + count);
+			return data.indices.data() + start;
+		}
+
+		template<std::size_t N>
+		void writeIndices(Index*& output, const Index (&indices)[N])
+		{
+			output = std::copy_n(indices, N, output);
 		}
 
 		void addQuadIndices(DrawData& data, Index base)
@@ -82,6 +94,10 @@ namespace orbis::detail
 
 		std::uint32_t sampleGradient(const PackedGradient& gradient, float u, float v)
 		{
+			if (gradient.topLeft == gradient.topRight && gradient.bottomLeft == gradient.bottomRight)
+				return lerpColor(gradient.topLeft, gradient.bottomLeft, v);
+			if (gradient.topLeft == gradient.bottomLeft && gradient.topRight == gradient.bottomRight)
+				return lerpColor(gradient.topLeft, gradient.topRight, u);
 			const std::uint32_t top = lerpColor(gradient.topLeft, gradient.topRight, u);
 			const std::uint32_t bottom = lerpColor(gradient.bottomLeft, gradient.bottomRight, u);
 			return lerpColor(top, bottom, v);
@@ -107,12 +123,17 @@ namespace orbis::detail
 				std::array<CornerTable, kMaxCornerSegments + 1> result{};
 				for (int count = 1; count <= kMaxCornerSegments; ++count)
 				{
+					const int stride = count + 1;
+					auto& table = result[count];
 					for (int i = 0; i <= count; ++i)
 					{
 						const float angle = kPi * 0.5f * static_cast<float>(i) / static_cast<float>(count);
-						result[static_cast<std::size_t>(count)][static_cast<std::size_t>(i)] = {
-							std::cos(angle), std::sin(angle)
-						};
+						const float x = std::cos(angle);
+						const float y = std::sin(angle);
+						table[i] = { -x, -y };
+						table[stride + i] = { y, -x };
+						table[2 * stride + i] = { x, y };
+						table[3 * stride + i] = { -y, x };
 					}
 				}
 				return result;
@@ -137,28 +158,29 @@ namespace orbis::detail
 			return table;
 		}
 
-		int buildRoundedRectPath(Rect rect, float radius, const CornerTable& table, int cornerSegments, PathBuffer& out)
+		struct RoundedPath
 		{
-			const float maxRadius = std::min(rect.width, rect.height) * 0.5f;
-			const float r = std::clamp(radius, 0.0f, maxRadius);
-			const Vec2 centers[4] = {
-				{ rect.x + r, rect.y + r },
-				{ rect.right() - r, rect.y + r },
-				{ rect.right() - r, rect.bottom() - r },
-				{ rect.x + r, rect.bottom() - r }
-			};
+			float radius;
+			Vec2 centers[4];
 
-			const int stride = cornerSegments + 1;
-			for (int i = 0; i < stride; ++i)
+			RoundedPath(Rect rect, float rounding, float inset)
 			{
-				const Vec2 d = table[i] * r;
-				out[i] = centers[0] - d;
-				out[stride + i] = centers[1] + Vec2{ d.y, -d.x };
-				out[2 * stride + i] = centers[2] + d;
-				out[3 * stride + i] = centers[3] + Vec2{ -d.y, d.x };
+				const float width = rect.width - inset * 2;
+				const float height = rect.height - inset * 2;
+				radius = std::clamp(rounding - inset, 0.0f, std::min(width, height) * 0.5f);
+				const float x = rect.x + inset;
+				const float y = rect.y + inset;
+				centers[0] = { x + radius, y + radius };
+				centers[1] = { x + width - radius, y + radius };
+				centers[2] = { x + width - radius, y + height - radius };
+				centers[3] = { x + radius, y + height - radius };
 			}
-			return 4 * stride;
-		}
+
+			Vec2 point(int corner, Vec2 direction) const
+			{
+				return centers[corner] + direction * radius;
+			}
+		};
 
 		std::uint32_t scaleThicknessAlpha(std::uint32_t color, float thickness)
 		{
@@ -185,37 +207,32 @@ namespace orbis::detail
 			const int cornerSegments = roundedRectSegments(rounding + half);
 			const CornerTable& table = cornerTable(cornerSegments);
 
-			PathBuffer contour;
-			PathBuffer fringe;
-			const int count = buildRoundedRectPath(
-				{ rect.x + half, rect.y + half, rect.width - half * 2.0f, rect.height - half * 2.0f },
-				rounding - half,
-				table,
-				cornerSegments,
-				contour);
-			buildRoundedRectPath(
-				{ rect.x - half, rect.y - half, rect.width + half * 2.0f, rect.height + half * 2.0f },
-				rounding + half,
-				table,
-				cornerSegments,
-				fringe);
-
+			const RoundedPath contour(rect, rounding, half);
+			const RoundedPath fringe(rect, rounding, -half);
+			const int stride = cornerSegments + 1;
+			const int count = 4 * stride;
 			const Vec2 center{ rect.x + rect.width * 0.5f, rect.y + rect.height * 0.5f };
 			const auto base = static_cast<std::uint32_t>(data.vertices.size());
 			addVertex(data, center, whiteUv, colorAt(center));
 
-			for (int i = 0; i < count; ++i)
+			for (int corner = 0; corner < 4; ++corner)
 			{
-				const auto color = colorAt(contour[i]);
-				addVertex(data, contour[i], whiteUv, color);
-				addVertex(data, fringe[i], whiteUv, color & 0x00FFFFFFu);
+				for (int i = 0; i < stride; ++i)
+				{
+					const Vec2 direction = table[corner * stride + i];
+					const Vec2 point = contour.point(corner, direction);
+					const auto color = colorAt(point);
+					addVertex(data, point, whiteUv, color);
+					addVertex(data, fringe.point(corner, direction), whiteUv, color & 0x00FFFFFFu);
+				}
 			}
 
+			Index* output = appendIndices(data, count * 9);
 			for (int i = 0; i < count; ++i)
 			{
 				const auto a = base + 1 + static_cast<std::uint32_t>(i) * 2;
 				const auto b = i + 1 == count ? base + 1 : a + 2;
-				data.indices.insert(data.indices.end(), { base, a, b, a, a + 1, b, b, a + 1, b + 1 });
+				writeIndices(output, { base, a, b, a, a + 1, b, b, a + 1, b + 1 });
 			}
 		}
 
@@ -232,64 +249,37 @@ namespace orbis::detail
 			const float innerFeatherInset = std::clamp(width + half, 0.0f, maxInset);
 			const CornerTable& table = cornerTable(cornerSegments);
 
-			PathBuffer outerFringe;
-			PathBuffer outer;
-			PathBuffer inner;
-			PathBuffer innerFringe;
-
-			const int count = buildRoundedRectPath(
-				{ rect.x - half, rect.y - half, rect.width + half * 2.0f, rect.height + half * 2.0f },
-				rounding + half,
-				table,
-				cornerSegments,
-				outerFringe);
-			buildRoundedRectPath(
-				{ rect.x + half, rect.y + half, rect.width - half * 2.0f, rect.height - half * 2.0f },
-				std::max(rounding - half, 0.0f),
-				table,
-				cornerSegments,
-				outer);
-			buildRoundedRectPath(
-				{
-					rect.x + innerOpaqueInset,
-					rect.y + innerOpaqueInset,
-					rect.width - innerOpaqueInset * 2.0f,
-					rect.height - innerOpaqueInset * 2.0f
-				},
-				std::max(rounding - innerOpaqueInset, 0.0f),
-				table,
-				cornerSegments,
-				inner);
-			buildRoundedRectPath(
-				{
-					rect.x + innerFeatherInset,
-					rect.y + innerFeatherInset,
-					rect.width - innerFeatherInset * 2.0f,
-					rect.height - innerFeatherInset * 2.0f
-				},
-				std::max(rounding - innerFeatherInset, 0.0f),
-				table,
-				cornerSegments,
-				innerFringe);
-
+			const RoundedPath outerFringe(rect, rounding, -half);
+			const RoundedPath outer(rect, rounding, half);
+			const RoundedPath inner(rect, rounding, innerOpaqueInset);
+			const RoundedPath innerFringe(rect, rounding, innerFeatherInset);
+			const int stride = cornerSegments + 1;
+			const int count = 4 * stride;
 			const auto base = static_cast<Index>(data.vertices.size());
-			for (int i = 0; i < count; ++i)
+			for (int corner = 0; corner < 4; ++corner)
 			{
-				const auto outerColor = colorAt(outer[i]);
-				const auto innerColor = colorAt(inner[i]);
-				addVertex(data, outerFringe[i], whiteUv, outerColor & 0x00FFFFFFu);
-				addVertex(data, outer[i], whiteUv, outerColor);
-				addVertex(data, inner[i], whiteUv, innerColor);
-				addVertex(data, innerFringe[i], whiteUv, innerColor & 0x00FFFFFFu);
+				for (int i = 0; i < stride; ++i)
+				{
+					const Vec2 direction = table[corner * stride + i];
+					const Vec2 a = outer.point(corner, direction);
+					const Vec2 b = inner.point(corner, direction);
+					const auto outerColor = colorAt(a);
+					const auto innerColor = colorAt(b);
+					addVertex(data, outerFringe.point(corner, direction), whiteUv, outerColor & 0x00FFFFFFu);
+					addVertex(data, a, whiteUv, outerColor);
+					addVertex(data, b, whiteUv, innerColor);
+					addVertex(data, innerFringe.point(corner, direction), whiteUv, innerColor & 0x00FFFFFFu);
+				}
 			}
 
+			Index* output = appendIndices(data, count * 18);
 			for (Index lane = 0; lane < 3; ++lane)
 			{
 				for (int i = 0; i < count; ++i)
 				{
 					const Index a = base + lane + i * 4;
 					const Index b = i + 1 == count ? base + lane : a + 4;
-					data.indices.insert(data.indices.end(), { a, a + 1, b, b, a + 1, b + 1 });
+					writeIndices(output, { a, a + 1, b, b, a + 1, b + 1 });
 				}
 			}
 		}
@@ -487,6 +477,7 @@ namespace orbis::detail
 
 		const auto contourBase = baseVertex + 1;
 		const auto outerBase = contourBase + static_cast<std::uint32_t>(segments);
+		Index* output = appendIndices(data, segments * 9);
 		for (int i = 0; i < segments; ++i)
 		{
 			const std::uint32_t next = static_cast<Index>(i + 1 == segments ? 0 : i + 1);
@@ -494,7 +485,7 @@ namespace orbis::detail
 			const std::uint32_t c1 = contourBase + next;
 			const std::uint32_t o0 = outerBase + static_cast<std::uint32_t>(i);
 			const std::uint32_t o1 = outerBase + next;
-			data.indices.insert(data.indices.end(), { baseVertex, c0, c1, c0, c1, o1, c0, o1, o0 });
+			writeIndices(output, { baseVertex, c0, c1, c0, c1, o1, c0, o1, o0 });
 		}
 	}
 
@@ -524,12 +515,13 @@ namespace orbis::detail
 			addVertex(data, { center.x + direction.x * innerFeather, center.y + direction.y * innerFeather }, whiteUv, innerTransparent);
 		}
 
+		Index* output = appendIndices(data, segments * 18);
 		for (int i = 0; i < segments; ++i)
 		{
 			const std::uint32_t current = baseVertex + static_cast<std::uint32_t>(i) * 4;
 			const std::uint32_t next = baseVertex + static_cast<Index>(i + 1 == segments ? 0 : i + 1) * 4;
 
-			data.indices.insert(data.indices.end(), {
+			writeIndices(output, {
 				current, next, next + 1, current, next + 1, current + 1,
 				current + 1, next + 1, next + 2, current + 1, next + 2, current + 2,
 				current + 2, next + 2, next + 3, current + 2, next + 3, current + 3
