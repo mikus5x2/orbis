@@ -132,6 +132,10 @@ namespace
 		static int opacity = 50;
 		static float spacing = 6.0f;
 		static bool showCounter = true;
+		static orbis::KeyBinding counterKey;
+		const bool shortcut = ui.bindingActive(counterKey);
+		if (shortcut && counterKey.mode == orbis::BindMode::toggle)
+			showCounter = !showCounter;
 		static bool allowNegative = false;
 
 		if (!ui.beginWindow("orbis demo", { 60.0f, 60.0f, 440.0f, 360.0f }))
@@ -182,7 +186,9 @@ namespace
 					clicks = 0;
 				ui.endHorizontal();
 
-				if (showCounter)
+				ui.keyBind("show counter", counterKey);
+				ui.tooltip("counter shortcut", "click to record a key or right-click for binding settings.", lucide::kSearch);
+				if (shortcut && counterKey.mode == orbis::BindMode::hold ? counterKey.holdValue : showCounter)
 				{
 					char label[32]{};
 					std::snprintf(label, sizeof(label), "%d", clicks);
@@ -265,6 +271,11 @@ int main()
 		lucide::kLayoutGrid,
 		lucide::kLayers,
 		lucide::kSettings,
+		lucide::kKeyboard,
+		lucide::kToggleLeft,
+		lucide::kPower,
+		lucide::kCopy,
+		lucide::kTrash2,
 		lucide::kSearch,
 		lucide::kChevronDown
 	};
@@ -286,7 +297,9 @@ int main()
 			.accent = orbis::Color::hex(0x7B8FCB)
 		},
 		.rounding = { .frame = 6.0f, .popup = 10.0f },
-		.spacing = { .windowPadding = { 1.0f, 1.0f } }
+		.spacing = { .windowPadding = { 1.0f, 1.0f } },
+		.icons = { lucide::kKeyboard, lucide::kToggleLeft, lucide::kPower, lucide::kCopy,
+			lucide::kRotateCcw, lucide::kTrash2 }
 	};
 	ui.setTheme(theme);
 

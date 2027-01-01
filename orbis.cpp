@@ -386,6 +386,7 @@ namespace orbis
 			int highlighted = 0;
 			Vec2 lastPointer;
 			Color originalColor;
+			bool recording = false;
 		};
 
 		struct PopupFrame
@@ -830,7 +831,12 @@ namespace orbis
 		if (popupPressConsumed)
 			impl->mouseButtonsPressed = static_cast<std::uint8_t>(impl->mouseButtonsPressed & ~popupButtonMask);
 		if (impl->keysPressed[static_cast<std::size_t>(Key::escape)] && !impl->popups.empty())
-			impl->popups.pop_back();
+		{
+			if (impl->popups.back().recording)
+				impl->popups.back().recording = false;
+			else
+				impl->popups.pop_back();
+		}
 
 		if (!hadPopups && (impl->mouseButtonsPressed & popupButtonMask) != 0)
 		{
@@ -3013,6 +3019,222 @@ namespace orbis
 				return it->scrollId == impl->focusedWindow;
 		}
 		return false;
+	}
+
+	namespace
+	{
+		std::string_view bindingName(const KeyBinding& binding, char (&buffer)[64])
+		{
+			static constexpr std::string_view names[] = {
+				"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
+				"n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z",
+				"0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+				"f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+				"esc", "tab", "caps lock", "space", "enter", "backspace",
+				"insert", "delete", "home", "end", "page up", "page down",
+				"up", "down", "left", "right", "lshift", "rshift", "lctrl", "rctrl", "lalt", "ralt", "lwin", "rwin",
+				"-", "=", "[", "]", "\\", ";", "'", "`", ",", ".", "/",
+				"print screen", "scroll lock", "pause", "menu", "num lock",
+				"num 0", "num 1", "num 2", "num 3", "num 4", "num 5", "num 6", "num 7", "num 8", "num 9",
+				"num *", "num +", "num -", "num .", "num /"
+			};
+			static_assert(std::size(names) == static_cast<std::size_t>(Key::none));
+			if (binding.key >= Key::none)
+				return "unbound";
+			char* end = buffer;
+			auto append = [&](std::string_view part) { end = std::copy(part.begin(), part.end(), end); };
+			if ((binding.mods & KeyMods::ctrl) != KeyMods::none)
+				append("ctrl+");
+			if ((binding.mods & KeyMods::shift) != KeyMods::none)
+				append("shift+");
+			if ((binding.mods & KeyMods::alt) != KeyMods::none)
+				append("alt+");
+			if ((binding.mods & KeyMods::super) != KeyMods::none)
+				append("win+");
+			append(names[static_cast<std::size_t>(binding.key)]);
+			return { buffer, static_cast<std::size_t>(end - buffer) };
+		}
+	}
+
+	bool Context::bindingActive(const KeyBinding& binding) const noexcept
+	{
+		if (!binding.enabled || binding.key >= Key::none || isKeyboardCaptured() ||
+			wantCaptureKeyboard() || !impl->popups.empty() || keyMods() != binding.mods)
+			return false;
+		return binding.mode == BindMode::hold ? keyDown(binding.key) : keyPressed(binding.key);
+	}
+
+	bool Context::keyBind(std::string_view label, KeyBinding& binding)
+	{
+		const auto& colors = impl->theme.colors;
+		const Vec2 origin = impl->cursorPosition;
+		const float height = std::max(28.0f, impl->font.lineHeight + 10);
+		const Rect row{ origin.x, origin.y, contentRegionAvail().x, height };
+		advanceCursor({ row.width, height });
+		const Rect clip = impl->currentClip();
+		const bool visible = row.width >= 32 && clip.width > 0 && clip.height > 0 &&
+			Impl::visible(impl->toPixels(row), clip);
+		if (!visible && !activeId())
+			return false;
+		const KeyBinding before = binding;
+		char buffer[64];
+		const auto name = bindingName(binding, buffer);
+		const float width = std::min(row.width, std::max(112.0f, measureText(name).x + 42));
+		const Rect field{ row.right() - width, row.y, width, height };
+		const auto state = buttonBehavior(visible ? field : Rect{}, label);
+		if (!visible)
+			return false;
+		fieldText({ row.x, row.y, row.width - width - 8, height }, label, colors.text);
+		fillRect(field, state.hovered || state.held ? colors.buttonHovered : colors.button, 5);
+		fieldText({ field.x + 9, field.y, width - 36, height }, name,
+			binding.enabled && binding.key != Key::none ? colors.text : colors.textDisabled);
+		for (int i = 0; i < 3; ++i)
+			fillCircle({ field.right() - 20 + i * 5, field.y + height * 0.5f }, 1.4f, colors.textDisabled);
+
+		const bool rightClick = mouseButtonPressed(MouseButton::right) && !activeId() && hitTest(row);
+		if (!state.clicked && !rightClick && impl->popups.empty())
+			return false;
+		const Id menu = hashBytes(id(label), "binding", 7);
+		if (state.clicked || rightClick)
+		{
+			setFocusedId(0);
+			setWantCaptureMouse(true);
+			openPopup(menu);
+		}
+		auto popup = std::find_if(impl->popups.begin(), impl->popups.end(),
+			[menu](const auto& entry) { return entry.id == menu; });
+		if (popup == impl->popups.end())
+			return false;
+
+		const Vec2 display = impl->displaySize / impl->scale;
+		const float panelWidth = std::min(242.0f, display.x);
+		const float pitch = height + 6;
+		const float menuHeight = pitch * 5 + 14;
+		const float side = display.x >= panelWidth + 174 ? 164.0f : 0.0f;
+		if (state.clicked || rightClick)
+		{
+			popup->recording = state.clicked;
+			if (state.clicked)
+				popup->openPosition = { field.right() - panelWidth - side, field.bottom() + 4 };
+		}
+		if (!beginPopup(menu, { side + panelWidth, menuHeight }, { 8, 8 }))
+			return false;
+		setWantCaptureKeyboard(true);
+		const Rect content = contentRegion();
+		const float left = content.x + side;
+		const float available = content.width - side;
+		const Color danger = Color::hex(0xF07880);
+		const auto& icons = impl->theme.icons;
+		auto caption = [&](Rect area, std::string_view text, Color tint, std::uint32_t icon)
+		{
+			float pad = 8;
+			if (icon && impl->iconTexture.id)
+			{
+				const auto* glyph = findGlyph(impl->iconFont, icon);
+				if (glyph && glyph->size.x > 0 && glyph->size.y > 0)
+				{
+					drawIcon({ area.x + pad, area.y + height * 0.5f - 7, 14, 14 }, *glyph, tint);
+					pad += 23;
+				}
+			}
+			fieldText({ area.x + pad, area.y, area.width - pad - 4, area.height }, text, tint);
+		};
+		auto entry = [&](Rect area, std::string_view text, Color tint, std::uint32_t icon)
+		{
+			const auto interaction = buttonBehavior(area, text);
+			if (interaction.hovered || interaction.held)
+				fillRect(area, colors.buttonHovered, 5);
+			caption(area, text, tint, icon);
+			return interaction.clicked;
+		};
+		if (side > 0)
+		{
+			fillRect({ left - 5, content.y, 1, content.height }, colors.border);
+			const Rect title{ content.x, content.y, side - 11, height };
+			fillRect(title, colors.buttonHovered, 6);
+			fieldText({ title.x + 8, title.y, title.width - 30, height }, label, colors.text);
+			const Vec2 tip{ title.right() - 9, title.y + height * 0.5f };
+			line({ tip.x - 4, tip.y - 4 }, tip, colors.text, 1.5f);
+			line(tip, { tip.x - 4, tip.y + 4 }, colors.text, 1.5f);
+			if (entry({ title.x, title.y + pitch, title.width, height }, "record key", colors.text, icons.keyboard))
+				popup->recording = true;
+			if (entry({ title.x, title.y + pitch * 2, title.width, height }, "copy shortcut", binding.key == Key::none ? colors.textDisabled : colors.text, icons.copy)
+				&& impl->writeClipboard && binding.key != Key::none)
+				impl->writeClipboard(name);
+			if (entry({ title.x, title.y + pitch * 4, title.width, height }, "reset mode", colors.text, icons.reset))
+			{
+				binding.mode = BindMode::toggle;
+				binding.enabled = binding.holdValue = true;
+				popup->recording = false;
+			}
+		}
+
+		const Rect keyArea{ left, content.y, available, height };
+		if (buttonBehavior(keyArea, "key").clicked)
+			popup->recording = true;
+		if (popup->recording)
+		{
+			for (int i = 0; i < static_cast<int>(Key::none); ++i)
+			{
+				const auto key = static_cast<Key>(i);
+				if (!keyPressed(key) || key == Key::escape || (key >= Key::leftShift && key <= Key::rightSuper))
+					continue;
+				binding.key = key;
+				binding.mods = keyMods();
+				binding.enabled = true;
+				popup->recording = false;
+				break;
+			}
+		}
+
+		const auto shortcut = popup->recording ? std::string_view("press a key") : bindingName(binding, buffer);
+		const float capWidth = std::clamp(measureText(shortcut).x + 16, 50.0f, std::max(50.0f, available - 64));
+		const Rect cap{ keyArea.right() - capWidth, keyArea.y, capWidth, height };
+		caption({ left, keyArea.y, available - capWidth, height }, "key", colors.text, icons.keyboard);
+		fillRect(cap, popup->recording ? colors.accent : colors.button, 5);
+		fieldText({ cap.x + 8, cap.y, cap.width - 16, height }, shortcut, colors.text);
+
+		const Rect mode{ left, content.y + pitch, available, height };
+		const float segment = std::min(62.0f, available * 0.32f);
+		caption({ mode.x, mode.y, available - 2 * segment, height }, "mode", colors.text, icons.mode);
+		const float start = mode.right() - segment * 2;
+		if (buttonBehavior({ start, mode.y, segment, height }, "toggle").clicked)
+			binding.mode = BindMode::toggle;
+		if (buttonBehavior({ start + segment, mode.y, segment, height }, "hold").clicked)
+			binding.mode = BindMode::hold;
+		fillRect({ start, mode.y, segment * 2, height }, colors.button, 5);
+		for (int i = 0; i < 2; ++i)
+		{
+			const bool selected = (i == 0) == (binding.mode == BindMode::toggle);
+			const auto text = i == 0 ? std::string_view("toggle") : std::string_view("hold");
+			const float x = start + i * segment;
+			if (selected)
+				fillRect({ x, mode.y, segment, height }, colors.buttonHovered, 5);
+			fieldText({ x + (segment - measureText(text).x) * 0.5f, mode.y, segment, height },
+				text, selected ? colors.accent : colors.textDisabled);
+		}
+		auto option = [&](int index, std::string_view text, bool& value)
+		{
+			const Rect area{ left, content.y + pitch * index, available, height };
+			const auto interaction = buttonBehavior(area, text);
+			if (interaction.clicked)
+				value = !value;
+			caption({ area.x, area.y, area.width - 42, height }, text, colors.text, index == 2 ? icons.power : 0);
+			drawBoolean({ area.right() - 34, area.y + height * 0.5f - 9, 32, 18 }, value, true, interaction);
+		};
+		option(2, "enabled", binding.enabled);
+		if (binding.mode == BindMode::hold)
+			option(3, "held value", binding.holdValue);
+		else
+			fieldText({ left + 6, content.y + pitch * 3, available - 10, height }, "switch on each press", colors.textDisabled);
+		fillRect({ left, content.y + pitch * 4 - 3, available, 1 }, colors.border);
+		if (entry({ left, content.y + pitch * 4, available, height }, "delete binding", danger, icons.remove))
+		{
+			binding = {};
+			closeCurrentPopup();
+		}
+		endPopup();
+		return binding != before;
 	}
 
 	void Context::tooltip(std::string_view title, std::string_view description, std::uint32_t icon, float delay)

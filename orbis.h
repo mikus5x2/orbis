@@ -134,7 +134,7 @@ namespace orbis
 		printScreen, scrollLock, pause, menu,
 		numLock, numpad0, numpad1, numpad2, numpad3, numpad4,
 		numpad5, numpad6, numpad7, numpad8, numpad9,
-		numpadMultiply, numpadAdd, numpadSubtract, numpadDecimal, numpadDivide
+		numpadMultiply, numpadAdd, numpadSubtract, numpadDecimal, numpadDivide, none
 	};
 
 	enum class KeyMods : std::uint8_t
@@ -155,6 +155,23 @@ namespace orbis
 	{
 		return static_cast<KeyMods>(static_cast<std::uint8_t>(a) & static_cast<std::uint8_t>(b));
 	}
+
+	enum class BindMode : std::uint8_t
+	{
+		toggle,
+		hold
+	};
+
+	struct KeyBinding
+	{
+		Key key = Key::none;
+		KeyMods mods = KeyMods::none;
+		BindMode mode = BindMode::toggle;
+		bool enabled = true;
+		bool holdValue = true;
+
+		bool operator==(const KeyBinding&) const noexcept = default;
+	};
 
 	enum class Layer : std::uint8_t
 	{
@@ -280,9 +297,20 @@ namespace orbis
 			Vec2 sectionPadding{ 12.0f, 10.0f };
 		};
 
+		struct Icons
+		{
+			std::uint32_t keyboard = 0;
+			std::uint32_t mode = 0;
+			std::uint32_t power = 0;
+			std::uint32_t copy = 0;
+			std::uint32_t reset = 0;
+			std::uint32_t remove = 0;
+		};
+
 		Colors colors;
 		Rounding rounding;
 		Spacing spacing;
+		Icons icons;
 	};
 
 	using Index = std::uint32_t;
@@ -445,6 +473,8 @@ namespace orbis
 		bool beginWindow(std::string_view title, Rect rect);
 		void endWindow();
 		bool isWindowFocused() const noexcept;
+		bool keyBind(std::string_view label, KeyBinding& binding);
+		bool bindingActive(const KeyBinding& binding) const noexcept;
 		void tooltip(std::string_view title, std::string_view description = {}, std::uint32_t icon = 0,
 			float delay = 0.4f);
 		int contextMenu(std::string_view key, std::span<const std::string_view> actions, float width = 180.0f);
