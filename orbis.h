@@ -397,8 +397,8 @@ namespace orbis
 		bool button(std::string_view label);
 		bool iconButton(Vec2 size, std::string_view key, std::uint32_t icon);
 		bool iconButton(std::string_view key, std::uint32_t icon);
-		bool checkbox(std::string_view label, bool& value);
-		bool toggle(std::string_view label, bool& value);
+		bool checkbox(std::string_view label, bool& value, std::uint32_t icon = 0);
+		bool toggle(std::string_view label, bool& value, std::uint32_t icon = 0);
 		bool sliderInt(std::string_view label, int& value, int minValue, int maxValue,
 			std::string_view suffix = {});
 		bool sliderFloat(std::string_view label, float& value, float minValue, float maxValue,
@@ -428,8 +428,8 @@ namespace orbis
 			return sidebar(key, selected, std::span<const std::uint32_t>(icons));
 		}
 		bool colorPicker(std::string_view label, Color& color);
-		bool checkbox(std::string_view label, bool& value, Color& color);
-		bool toggle(std::string_view label, bool& value, Color& color);
+		bool checkbox(std::string_view label, bool& value, Color& color, std::uint32_t icon = 0);
+		bool toggle(std::string_view label, bool& value, Color& color, std::uint32_t icon = 0);
 		bool inlineColorPicker(std::string_view key, Color& color, float height = 144.0f);
 		bool inputText(std::string_view key, std::string& value, std::string_view placeholder = {});
 		bool inputInt(std::string_view label, int& value, int minValue = std::numeric_limits<int>::lowest(),
@@ -581,14 +581,15 @@ namespace orbis
 		bool choiceField(std::string_view key, int& selected, std::span<const std::string_view> items,
 			float width, bool showLabel);
 		int navigationBehavior(std::string_view key, int& selected, Rect first, float step, int count, bool vertical);
+		const Glyph* controlIcon(std::uint32_t icon) const noexcept;
 		void drawIcon(Rect rect, const Glyph& glyph, Color color);
 		void fieldText(Rect bounds, std::string_view value, Color color);
 		void drawBoolean(Rect frame, bool value, bool isSwitch, ButtonState state);
 		bool pickerBody(std::string_view key, Color& color, float height, bool preview);
 		void editHex(Id stateId, Color& color, Rect hex);
 		bool colorDrag(Id control, bool hovered);
-		bool settingControl(std::string_view label, Color* swatchColor, bool* value, bool isSwitch);
-		bool booleanControl(std::string_view label, bool& value, bool isSwitch);
+		bool settingControl(std::string_view label, Color* swatchColor, bool* value, bool isSwitch, std::uint32_t icon);
+		bool booleanControl(std::string_view label, bool& value, bool isSwitch, std::uint32_t icon);
 		bool buttonFrame(Rect rect, std::string_view key, const Theme& theme, bool& clicked);
 		bool textButton(Rect rect, std::string_view label, const Font& font, Texture texture,
 			const Theme& theme, const Vec2* measured);

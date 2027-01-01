@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
+#include <chrono>
 #include <cstdio>
 #include <d3d11.h>
 #include <filesystem>
@@ -53,6 +54,27 @@ namespace
 			flags, nullptr, 0, D3D11_SDK_VERSION, &desc, &swapChain, &device, nullptr, &deviceContext);
 
 		return SUCCEEDED(result) && createRenderTarget();
+	}
+
+	void updateFramePacing(ComPtr<IDXGIOutput>& pacedOutput, double fps)
+	{
+		ComPtr<IDXGIOutput> output;
+		DXGI_OUTPUT_DESC desc{};
+		DEVMODEW mode{};
+		mode.dmSize = sizeof(mode);
+		if (FAILED(swapChain->GetContainingOutput(&output)) || FAILED(output->GetDesc(&desc)) ||
+			!EnumDisplaySettingsW(desc.DeviceName, ENUM_CURRENT_SETTINGS, &mode) || mode.dmDisplayFrequency <= 1)
+		{
+			pacedOutput.Reset();
+			return;
+		}
+
+		const double hz = mode.dmDisplayFrequency;
+		DXGI_OUTPUT_DESC previous{};
+		if (pacedOutput && (FAILED(pacedOutput->GetDesc(&previous)) || previous.Monitor != desc.Monitor || fps < hz * 0.8))
+			pacedOutput.Reset();
+		if (!pacedOutput && fps > hz * 1.05)
+			pacedOutput = std::move(output);
 	}
 
 	void resize(UINT width, UINT height)
@@ -168,7 +190,7 @@ namespace
 				}
 				else
 				{
-					ui.checkbox("show counter", showCounter);
+					ui.checkbox("show counter", showCounter, lucide::kEye);
 					ui.tooltip("show counter", "display the current value on the counter tab. right-click for more options.", lucide::kSearch);
 					switch (ui.contextMenu("counter actions", { "open counter", "reset counter", "toggle visibility" }))
 					{
@@ -177,7 +199,7 @@ namespace
 					case 2: showCounter = !showCounter; break;
 					}
 				}
-				ui.toggle("allow negative values", allowNegative);
+				ui.toggle("allow negative values", allowNegative, lucide::kCircleMinus);
 				ui.sliderInt("opacity", opacity, 0, 100, "%");
 				ui.tooltip("opacity", "drag to adjust the percentage. right-click to restore the default.", lucide::kSearch);
 				const int action = ui.contextMenu("opacity actions", { "reset to 50%", "set to 100%" });
@@ -222,7 +244,7 @@ namespace
 			{
 				ui.beginSection("colours", lucide::kPalette);
 				bool changed = ui.colorPicker("accent color", theme.colors.accent);
-				changed |= ui.toggle("custom text", customText, textColor);
+				changed |= ui.toggle("custom text", customText, textColor, lucide::kType);
 				if (changed)
 				{
 					theme.colors.text = customText ? textColor : orbis::Color::hex(0xFFFFFF);
@@ -248,7 +270,7 @@ namespace
 			ui.inputInt("opacity", opacity, 0, 100);
 			ui.inputFloat("spacing", spacing, 0.0f, 16.0f, 0.5f, 1);
 			ui.combo("quality", quality, { "low", "medium", "high", "ultra" });
-			ui.toggle("allow negative values", allowNegative);
+			ui.toggle("allow negative values", allowNegative, lucide::kCircleMinus);
 			ui.endSection();
 		}
 		if (!allowNegative && clicks < 0)
@@ -279,6 +301,9 @@ int main()
 	const std::string iconPath = findIconFont();
 	const std::vector<std::uint32_t> icons = {
 		lucide::kUser,
+		lucide::kEye,
+		lucide::kCircleMinus,
+		lucide::kType,
 		lucide::kMinus,
 		lucide::kPlus,
 		lucide::kRotateCcw,
@@ -324,6 +349,12 @@ int main()
 
 	constexpr float clearColor[] = { 0.047f, 0.047f, 0.06f, 1.0f };
 	bool running = true;
+	using Clock = std::chrono::steady_clock;
+	auto sampleStart = Clock::now();
+	unsigned frames = 0;
+	char fpsLabel[24] = "-- fps";
+	constexpr UINT syncInterval = 1;
+	ComPtr<IDXGIOutput> pacedOutput;
 
 	while (running)
 	{
@@ -342,8 +373,13 @@ int main()
 		if (IsIconic(window))
 		{
 			Sleep(10);
+			frames = 0;
+			sampleStart = Clock::now();
 			continue;
 		}
+
+		if (pacedOutput && FAILED(pacedOutput->WaitForVBlank()))
+			pacedOutput.Reset();
 
 		platform.newFrame();
 
@@ -366,6 +402,7 @@ int main()
 		}
 
 		ui.newFrame();
+		ui.text({ 12.0f, 12.0f }, fpsLabel, atlas.fonts[0], atlasTexture, theme.colors.accent);
 		showDemoWindow(ui, theme);
 		ui.render();
 
@@ -373,8 +410,29 @@ int main()
 		deviceContext->ClearRenderTargetView(renderTarget.Get(), clearColor);
 		renderer.drawFinalPass(ui.drawData());
 
-		if (FAILED(swapChain->Present(1, 0)))
+		const HRESULT presented = swapChain->Present(syncInterval, 0);
+		if (FAILED(presented))
 			break;
+		if (presented == DXGI_STATUS_OCCLUDED)
+		{
+			Sleep(50);
+			frames = 0;
+			sampleStart = Clock::now();
+			continue;
+		}
+
+		++frames;
+		const auto now = Clock::now();
+		const auto elapsed = now - sampleStart;
+		if (elapsed >= std::chrono::milliseconds(500))
+		{
+			const double fps = frames / std::chrono::duration<double>(elapsed).count();
+			std::snprintf(fpsLabel, sizeof(fpsLabel), "%.0f fps", fps);
+			if (syncInterval != 0)
+				updateFramePacing(pacedOutput, fps);
+			frames = 0;
+			sampleStart = now;
+		}
 	}
 
 	platformBackend = nullptr;

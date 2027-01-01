@@ -1514,26 +1514,36 @@ namespace orbis
 		return iconButton({ side, side }, key, icon);
 	}
 
-	bool Context::checkbox(std::string_view label, bool& value)
+	bool Context::checkbox(std::string_view label, bool& value, std::uint32_t icon)
 	{
-		return booleanControl(label, value, false);
+		return booleanControl(label, value, false, icon);
 	}
 
-	bool Context::toggle(std::string_view label, bool& value)
+	bool Context::toggle(std::string_view label, bool& value, std::uint32_t icon)
 	{
-		return booleanControl(label, value, true);
+		return booleanControl(label, value, true, icon);
 	}
 
-	bool Context::booleanControl(std::string_view label, bool& value, bool isSwitch)
+	const Glyph* Context::controlIcon(std::uint32_t icon) const noexcept
+	{
+		if (!icon || !impl->iconTexture.id)
+			return nullptr;
+		const Glyph* glyph = findGlyph(impl->iconFont, icon);
+		return glyph && glyph->size.x > 0 && glyph->size.y > 0 ? glyph : nullptr;
+	}
+
+	bool Context::booleanControl(std::string_view label, bool& value, bool isSwitch, std::uint32_t icon)
 	{
 		if (!impl->sections.empty() && impl->layoutStack.size() == impl->sections.back().saved.layoutStackSize + 1)
-			return settingControl(label, nullptr, &value, isSwitch);
+			return settingControl(label, nullptr, &value, isSwitch, icon);
 
 		const Vec2 caption = measureText(label);
 		const float height = std::max(16.0f, impl->font.lineHeight);
 		const float width = isSwitch ? height * 1.8f : height;
-		const float offset = width + (label.empty() ? 0.0f : impl->itemSpacing.x);
-		const Vec2 size{ offset + caption.x, std::max(height, caption.y) };
+		const Glyph* glyph = controlIcon(icon);
+		const float offset = width + (label.empty() && !glyph ? 0.0f : impl->itemSpacing.x);
+		const float iconWidth = glyph ? (label.empty() ? 16.0f : 24.0f) : 0.0f;
+		const Vec2 size{ offset + iconWidth + caption.x, std::max(height, caption.y) };
 		impl->alignCursorX(size.x);
 		const Vec2 origin = impl->cursorPosition;
 		const ButtonState state = buttonBehavior({ origin.x, origin.y, size.x, size.y }, label);
@@ -1545,7 +1555,10 @@ namespace orbis
 
 		const float centerY = origin.y + size.y * 0.5f;
 		drawBoolean({ origin.x, centerY - height * 0.5f, width, height }, value, isSwitch, state);
-		text({ origin.x + offset, centerY - caption.y * 0.5f }, label, impl->font, impl->texture, impl->theme.colors.text);
+		const Color tint = value ? impl->theme.colors.text : impl->theme.colors.textDisabled;
+		if (glyph)
+			drawIcon({ origin.x + offset, centerY - 8, 16, 16 }, *glyph, tint);
+		text({ origin.x + offset + iconWidth, centerY - caption.y * 0.5f }, label, impl->font, impl->texture, tint);
 		return state.clicked;
 	}
 
@@ -1927,20 +1940,20 @@ namespace orbis
 
 	bool Context::colorPicker(std::string_view label, Color& color)
 	{
-		return settingControl(label, &color, nullptr, false);
+		return settingControl(label, &color, nullptr, false, 0);
 	}
 
-	bool Context::checkbox(std::string_view label, bool& value, Color& color)
+	bool Context::checkbox(std::string_view label, bool& value, Color& color, std::uint32_t icon)
 	{
-		return settingControl(label, &color, &value, false);
+		return settingControl(label, &color, &value, false, icon);
 	}
 
-	bool Context::toggle(std::string_view label, bool& value, Color& color)
+	bool Context::toggle(std::string_view label, bool& value, Color& color, std::uint32_t icon)
 	{
-		return settingControl(label, &color, &value, true);
+		return settingControl(label, &color, &value, true, icon);
 	}
 
-	bool Context::settingControl(std::string_view label, Color* swatchColor, bool* value, bool isSwitch)
+	bool Context::settingControl(std::string_view label, Color* swatchColor, bool* value, bool isSwitch, std::uint32_t icon)
 	{
 		const float height = std::max(24.0f, impl->font.lineHeight);
 		const Vec2 origin = impl->cursorPosition;
@@ -1976,7 +1989,19 @@ namespace orbis
 
 		const auto& colors = impl->theme.colors;
 		if (visible)
-			fieldText({ row.x, row.y, labelRight - row.x, height }, label, colors.text);
+		{
+			const Color tint = value && !*value ? colors.textDisabled : colors.text;
+			float x = row.x;
+			if (icon && labelRight - x >= 24)
+			{
+				if (const Glyph* glyph = controlIcon(icon))
+				{
+					drawIcon({ x, center - 8, 16, 16 }, *glyph, tint);
+					x += 24;
+				}
+			}
+			fieldText({ x, row.y, labelRight - x, height }, label, tint);
+		}
 		if (!swatchColor)
 			return changed;
 
