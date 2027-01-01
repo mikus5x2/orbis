@@ -14,6 +14,7 @@
 #include "lucide.h"
 #include "../../backends/orbis_impl_win32.h"
 #include "../../backends/orbis_impl_dx11.h"
+#include "../../backends/orbis_gpu_timer_dx11.h"
 
 #pragma comment(lib, "d3d11.lib")
 
@@ -26,6 +27,7 @@ namespace
 	ComPtr<IDXGISwapChain> swapChain;
 	ComPtr<ID3D11RenderTargetView> renderTarget;
 	orbis::Win32Backend* platformBackend = nullptr;
+	bool showFrameStats = false;
 
 	bool createRenderTarget()
 	{
@@ -312,6 +314,7 @@ namespace
 			ui.beginSettingRow("renderer", theme.sizing.controlWidth, ui.lineHeight());
 			ui.label("d3d11");
 			ui.endSettingRow();
+			ui.toggle("frame statistics", showFrameStats, lucide::kLayers);
 			ui.separator("display");
 			ui.inputInt("opacity", opacity, 0, 100);
 			ui.inputFloat("spacing", spacing, 0.0f, 16.0f, 0.5f, 1);
@@ -394,6 +397,21 @@ int main()
 	auto sampleStart = Clock::now();
 	unsigned frames = 0;
 	char fpsLabel[24] = "-- fps";
+	char statsLabel[256]{};
+	Clock::duration uiTime{}, submitTime{};
+	unsigned measuredFrames = 0;
+	orbis::FrameStats stats;
+	orbis::D3D11GpuTimer gpuTimer;
+	double gpuTime = 0;
+	unsigned gpuSamples = 0;
+	auto resetStats = [&]
+	{
+		statsLabel[0] = 0;
+		measuredFrames = gpuSamples = 0;
+		uiTime = submitTime = {};
+		gpuTime = 0;
+		gpuTimer = {};
+	};
 	constexpr UINT syncInterval = 1;
 	ComPtr<IDXGIOutput> pacedOutput;
 
@@ -414,6 +432,8 @@ int main()
 		if (IsIconic(window))
 		{
 			Sleep(10);
+			if (measuredFrames || statsLabel[0])
+				resetStats();
 			frames = 0;
 			sampleStart = Clock::now();
 			continue;
@@ -442,20 +462,48 @@ int main()
 			ui.setIconFont(atlas.fonts[1], atlasTexture);
 		}
 
+		const bool measure = showFrameStats;
+		const auto uiStart = measure ? Clock::now() : Clock::time_point{};
 		ui.newFrame();
 		ui.text({ 12.0f, 12.0f }, fpsLabel, atlas.fonts[0], atlasTexture, theme.colors.accent);
+		if (measure && statsLabel[0])
+			ui.text({ 100.0f, 12.0f }, statsLabel, atlas.fonts[0], atlasTexture, theme.colors.text);
 		showDemoWindow(ui, theme);
 		ui.render();
+		if (measure)
+			uiTime += Clock::now() - uiStart;
 
 		deviceContext->OMSetRenderTargets(1, renderTarget.GetAddressOf(), nullptr);
 		const auto& canvas = theme.colors.canvas;
 		const float clearColor[] = { canvas.r, canvas.g, canvas.b, canvas.a };
 		deviceContext->ClearRenderTargetView(renderTarget.Get(), clearColor);
+		if (measure)
+		{
+			renderer.beginFrameStats();
+			double elapsedUs;
+			if (gpuTimer.poll(deviceContext.Get(), elapsedUs))
+			{
+				gpuTime += elapsedUs;
+				++gpuSamples;
+			}
+			if (measuredFrames % 8 == 0)
+				gpuTimer.begin(deviceContext.Get());
+		}
+		const auto submitStart = measure ? Clock::now() : Clock::time_point{};
 		renderer.drawFinalPass(ui.drawData());
+		if (measure)
+		{
+			submitTime += Clock::now() - submitStart;
+			gpuTimer.end(deviceContext.Get());
+			stats = renderer.endFrameStats();
+			++measuredFrames;
+		}
 
 		const HRESULT presented = swapChain->Present(syncInterval, 0);
 		if (FAILED(presented))
 			break;
+		if (measure && (!showFrameStats || presented == DXGI_STATUS_OCCLUDED))
+			resetStats();
 		if (presented == DXGI_STATUS_OCCLUDED)
 		{
 			Sleep(50);
@@ -471,6 +519,23 @@ int main()
 		{
 			const double fps = frames / std::chrono::duration<double>(elapsed).count();
 			std::snprintf(fpsLabel, sizeof(fpsLabel), "%.0f fps", fps);
+			if (measuredFrames)
+			{
+				const double uiUs = std::chrono::duration<double, std::micro>(uiTime).count() / measuredFrames;
+				const double submitUs = std::chrono::duration<double, std::micro>(submitTime).count() / measuredFrames;
+				char gpuLabel[32] = "n/a";
+				if (gpuSamples)
+					std::snprintf(gpuLabel, sizeof(gpuLabel), "%.1f us", gpuTime / gpuSamples);
+				std::snprintf(statsLabel, sizeof(statsLabel),
+					"%.2f ms/frame   |   cpu  %.1f us ui  /  %.1f us submit   |   gpu  %s   |   %zu draws\n"
+					"%zu vertices   |   %zu indices   |   %zu commands   |   %.1f KiB   |   %zu copies (%llu px)",
+					1000.0 / fps, uiUs, submitUs, gpuLabel, stats.drawCalls, stats.vertices, stats.indices,
+					stats.commands, stats.uploadBytes / 1024.0, stats.backdropCopies,
+					static_cast<unsigned long long>(stats.backdropPixels));
+				measuredFrames = gpuSamples = 0;
+				gpuTime = 0;
+				uiTime = submitTime = {};
+			}
 			if (syncInterval != 0)
 				updateFramePacing(pacedOutput, fps);
 			frames = 0;

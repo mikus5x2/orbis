@@ -15,6 +15,17 @@
 
 namespace orbis
 {
+	struct FrameStats
+	{
+		std::size_t vertices = 0;
+		std::size_t indices = 0;
+		std::size_t commands = 0;
+		std::size_t drawCalls = 0;
+		std::size_t backdropCopies = 0;
+		std::uint64_t backdropPixels = 0;
+		std::uint64_t uploadBytes = 0;
+	};
+
 	class D3D11Backend
 	{
 	public:
@@ -25,6 +36,8 @@ namespace orbis
 		D3D11Backend& operator=(const D3D11Backend&) = delete;
 
 		bool valid() const noexcept;
+		void beginFrameStats() noexcept;
+		FrameStats endFrameStats() noexcept;
 		void draw(const DrawData& data);
 		void drawFinalPass(const DrawData& data);
 		Texture createTexture(const Image& image);
@@ -36,6 +49,9 @@ namespace orbis
 		void destroyTexture(Texture texture);
 
 	private:
+		FrameStats stats;
+		bool collectingStats = false;
+
 		struct TextureSlot
 		{
 			Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;

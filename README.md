@@ -157,16 +157,24 @@ The DX11 backend samples pixels already drawn to the current target. It captures
 
 Glass popups use `theme.colors.glass` with a soft directional highlight, subtle edge refraction and extra tint over high-contrast content. Set highlight and refraction to zero for a uniform tint over the filtered background. The existing `theme.liquidToggles` flag selects satin switches. Their tracks and animated thumbs use ordinary gradient geometry without backdrop copies or filter passes. Disabling motion fixes the popup light direction and snaps switches to their target.
 
-## CPU benchmark
+## Frame statistics
 
-Run from the repository root with a C++20 compiler.
+Enable **settings → frame statistics** in the DX11 demo. The overlay refreshes every half second. Frame time includes pacing and presentation. UI and submission times are CPU averages for UI generation and backend submission. Counts come from the last measured frame and include the overlay itself.
 
-```sh
-g++ -std=c++20 -O3 -DNDEBUG -I. benchmarks/core.cpp orbis.cpp orbis_draw.cpp -o corebench.exe
-./corebench.exe
+The GPU value averages completed timestamp samples around `drawFinalPass`, excluding clear and presentation. The demo samples every eighth measured frame, polls without flushing and skips samples if all eight query slots are busy. Disjoint timestamps are discarded. The overlay shows `n/a` when no valid sample is ready. Queries are created only when profiling is enabled.
+
+```cpp
+renderer.beginFrameStats();
+renderer.draw(ui.drawData());
+const orbis::FrameStats stats = renderer.endFrameStats();
 ```
 
-Compare median and p95 frame times on the same machine and compiler. The benchmark measures CPU draw-list generation and excludes GPU rendering. The fingerprints help check that indexed geometry stays equivalent when vertex counts change.
+Collection is off by default. Begin resets the backend counters. End stops collection and returns a snapshot. Wrap multiple submissions or effect passes to aggregate them. No GPU queries or readbacks are needed.
+
+- `vertices`, `indices` and `commands` count submitted draw lists before backend clipping. A reused list counts each time it is submitted.
+- `uploadBytes` counts vertex and index payload bytes for successful list uploads. Reusing an uploaded list within a pass sequence avoids counting a second upload.
+- `drawCalls` counts actual Orbis Draw and DrawIndexed calls, including full-screen effects and glass filtering.
+- `backdropCopies` and `backdropPixels` count captured regions and their total area including filter padding.
 
 ## Dependencies
 

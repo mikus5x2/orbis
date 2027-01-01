@@ -147,10 +147,26 @@ namespace orbis
 			&& samplerState.Get() != nullptr;
 	}
 
+	void D3D11Backend::beginFrameStats() noexcept
+	{
+		stats = {};
+		collectingStats = true;
+	}
+
+	FrameStats D3D11Backend::endFrameStats() noexcept
+	{
+		collectingStats = false;
+		return stats;
+	}
+
 	bool D3D11Backend::prepare(const DrawData& data)
 	{
-		return valid() && !data.vertices.empty() && !data.indices.empty() && !data.commands.empty()
-			&& updateProjection(data.displaySize) && updateVertexBuffer(data.vertices) && updateIndexBuffer(data.indices);
+		if (!valid() || data.vertices.empty() || data.indices.empty() || data.commands.empty() ||
+			!updateProjection(data.displaySize) || !updateVertexBuffer(data.vertices) || !updateIndexBuffer(data.indices))
+			return false;
+		if (collectingStats)
+			stats.uploadBytes += data.vertices.size() * sizeof(Vertex) + data.indices.size() * sizeof(Index);
+		return true;
 	}
 
 	void D3D11Backend::drawFinalPass(const DrawData& data)
@@ -329,6 +345,12 @@ namespace orbis
 
 	void D3D11Backend::submit(const DrawData& data)
 	{
+		if (collectingStats)
+		{
+			stats.vertices += data.vertices.size();
+			stats.indices += data.indices.size();
+			stats.commands += data.commands.size();
+		}
 		const D3D11_VIEWPORT viewport{ 0.0f, 0.0f, data.displaySize.x, data.displaySize.y, 0.0f, 1.0f };
 		deviceContext->RSSetViewports(1, &viewport);
 		deviceContext->RSSetState(rasterizerState.Get());
@@ -424,6 +446,8 @@ namespace orbis
 			}
 
 			deviceContext->DrawIndexed(command.indexCount, command.indexOffset, 0);
+			if (collectingStats)
+				++stats.drawCalls;
 		}
 	}
 
@@ -490,6 +514,11 @@ namespace orbis
 		deviceContext->PSSetShaderResources(0, 1, &empty);
 		const D3D11_BOX region{ x, y, 0, right, bottom, 1 };
 		deviceContext->CopySubresourceRegion(copy.texture.Get(), 0, 0, 0, 0, source.texture.Get(), 0, &region);
+		if (collectingStats)
+		{
+			++stats.backdropCopies;
+			stats.backdropPixels += std::uint64_t(width) * height;
+		}
 		ID3D11Buffer* buffers[]{ blurKernel.Get(), glassConstants.Get() };
 		deviceContext->PSSetConstantBuffers(kBlurSlot, 2, buffers);
 		deviceContext->PSSetShaderResources(0, 1, copy.view.GetAddressOf());
@@ -505,6 +534,8 @@ namespace orbis
 			deviceContext->VSSetShader(effectVertexShader.Get(), nullptr, 0);
 			deviceContext->PSSetShader(glassBlurShader.Get(), nullptr, 0);
 			deviceContext->Draw(3, 0);
+			if (collectingStats)
+				++stats.drawCalls;
 			deviceContext->OMSetRenderTargets(source.count, source.targets, source.depth.Get());
 			deviceContext->RSSetViewports(1, &viewport);
 			deviceContext->IASetInputLayout(inputLayout.Get());
@@ -515,6 +546,8 @@ namespace orbis
 		deviceContext->OMSetBlendState(targetBlendState.Get(), nullptr, 0xFFFFFFFF);
 		deviceContext->PSSetShader(glassShader.Get(), nullptr, 0);
 		deviceContext->DrawIndexed(command.indexCount, command.indexOffset, 0);
+		if (collectingStats)
+			++stats.drawCalls;
 		return true;
 	}
 
@@ -840,6 +873,8 @@ namespace orbis
 		}
 		state.bound = true;
 		deviceContext->Draw(3, 0);
+		if (collectingStats)
+			++stats.drawCalls;
 		return true;
 	}
 
