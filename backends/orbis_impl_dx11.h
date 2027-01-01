@@ -28,10 +28,25 @@ namespace orbis
 		void draw(const DrawData& data);
 		void drawFinalPass(const DrawData& data);
 		Texture createTexture(const Image& image);
+		Texture createRenderTarget(UINT width, UINT height);
+		bool resizeRenderTarget(Texture& target, UINT width, UINT height);
+		bool drawToTexture(Texture target, const DrawData& data, Color clear = { 0, 0, 0, 0 });
 		void destroyTexture(Texture texture);
 
 	private:
+		struct TextureSlot
+		{
+			Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
+			Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target;
+			UINT width = 0;
+			UINT height = 0;
+		};
+
+		TextureSlot* renderTarget(Texture texture) noexcept;
+		bool allocateTarget(TextureSlot& slot, UINT width, UINT height);
+		bool createTargetPipeline();
 		bool prepare(const DrawData& data);
+		void drawPreservingState(const DrawData& data, ID3D11RenderTargetView* target);
 		void submit(const DrawData& data);
 		bool createDeviceObjects();
 		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> createTextureView(
@@ -46,16 +61,18 @@ namespace orbis
 		Microsoft::WRL::ComPtr<ID3D11DeviceContext> deviceContext;
 		Microsoft::WRL::ComPtr<ID3D11VertexShader> vertexShader;
 		Microsoft::WRL::ComPtr<ID3D11PixelShader> pixelShader;
+		Microsoft::WRL::ComPtr<ID3D11PixelShader> targetShader;
 		Microsoft::WRL::ComPtr<ID3D11InputLayout> inputLayout;
 		Microsoft::WRL::ComPtr<ID3D11RasterizerState> rasterizerState;
 		Microsoft::WRL::ComPtr<ID3D11BlendState> blendState;
+		Microsoft::WRL::ComPtr<ID3D11BlendState> targetBlendState;
 		Microsoft::WRL::ComPtr<ID3D11DepthStencilState> depthStencilState;
 		Microsoft::WRL::ComPtr<ID3D11Buffer> constantBuffer;
 		Microsoft::WRL::ComPtr<ID3D11Buffer> vertexBuffer;
 		Microsoft::WRL::ComPtr<ID3D11Buffer> indexBuffer;
 		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> whiteTexture;
 		Microsoft::WRL::ComPtr<ID3D11SamplerState> samplerState;
-		std::vector<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>> textures;
+		std::vector<TextureSlot> textures;
 		Vec2 projectionSize{};
 		UINT vertexCapacity = 0;
 		UINT indexCapacity = 0;

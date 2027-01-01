@@ -34,6 +34,32 @@ Use `orbis::ease(orbis::Easing::outCubic, progress)` with normalized progress fo
 
 Use `draw()` to restore the previous pipeline state after rendering. If Orbis draws last before presentation, `drawFinalPass()` skips state capture and restoration. Rebind the pipeline state your application needs before its next draw.
 
+### Render to texture
+
+Create a target once on the D3D11 immediate context. Keep the handle and the off-screen context between frames. The first target initializes the compositing shader and blend state.
+
+```cpp
+orbis::Context panel;
+auto target = renderer.createRenderTarget(320, 180);
+if (!target.id)
+    return;
+
+panel.setDisplaySize({ 320, 180 });
+panel.newFrame();
+panel.fillRect({ 0, 0, 320, 180 }, orbis::Color::hex(0x252526), 12);
+panel.fillCircle({ 160, 90 }, 32, orbis::Color::hex(0x7B8FCB));
+panel.render();
+
+if (renderer.drawToTexture(target, panel.drawData()))
+    ui.image({ 20, 20, 320, 180 }, target);
+```
+
+Submit the image during the main UI frame. For static content, redraw the panel only when it changes and call `ui.image()` each frame. Share the main atlas and fonts with the panel if it draws text.
+
+The draw data's display size must match the target in physical pixels. Each pass clears to transparent black by default. An optional third argument sets the clear color. Orbis composites the resulting premultiplied RGBA texture automatically. Use separate input and output targets for chained effects. A pass that samples its own target returns `false` before clearing it.
+
+`renderer.resizeRenderTarget(target, width, height)` keeps the texture ID stable. Equal dimensions preserve the contents. After a successful size change, update the panel display size and redraw it. A failed resize preserves the previous target. Call `renderer.destroyTexture(target)` after the last draw using it has been submitted.
+
 ## CPU benchmark
 
 Run from the repository root with a C++20 compiler.

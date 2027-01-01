@@ -74,9 +74,12 @@ namespace orbis
 
 	void D3D11Backend::draw(const DrawData& data)
 	{
-		if (!prepare(data))
-			return;
+		if (prepare(data))
+			drawPreservingState(data, nullptr);
+	}
 
+	void D3D11Backend::drawPreservingState(const DrawData& data, ID3D11RenderTargetView* target)
+	{
 		constexpr UINT maxRects = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
 		std::array<D3D11_VIEWPORT, maxRects> oldViewports;
 		UINT viewportCount = maxRects;
@@ -132,7 +135,29 @@ namespace orbis
 		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> oldPSResource;
 		deviceContext->PSGetShaderResources(0, 1, oldPSResource.GetAddressOf());
 
+		constexpr UINT maxTargets = D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;
+		std::array<ID3D11RenderTargetView*, maxTargets> oldTargets;
+		Microsoft::WRL::ComPtr<ID3D11DepthStencilView> oldDepth;
+		if (target)
+		{
+			deviceContext->OMGetRenderTargets(maxTargets, oldTargets.data(), oldDepth.GetAddressOf());
+			ID3D11ShaderResourceView* empty = nullptr;
+			deviceContext->PSSetShaderResources(0, 1, &empty);
+			deviceContext->OMSetRenderTargets(1, &target, nullptr);
+		}
+
 		submit(data);
+
+		if (target)
+		{
+			UINT count = maxTargets;
+			while (count && !oldTargets[count - 1])
+				--count;
+			deviceContext->OMSetRenderTargets(count, oldTargets.data(), oldDepth.Get());
+			for (UINT i = 0; i < count; ++i)
+				if (oldTargets[i])
+					oldTargets[i]->Release();
+		}
 
 		deviceContext->RSSetViewports(viewportCount, viewportCount != 0 ? oldViewports.data() : nullptr);
 		deviceContext->RSSetScissorRects(scissorCount, scissorCount != 0 ? oldScissors.data() : nullptr);
@@ -184,6 +209,7 @@ namespace orbis
 		const LONG height = static_cast<LONG>(data.displaySize.y);
 		D3D11_RECT lastScissor{};
 		ID3D11ShaderResourceView* lastView = nullptr;
+		bool premultiplied = false;
 		bool hasScissor = false;
 
 		for (const DrawCommand& command : data.commands)
@@ -202,11 +228,15 @@ namespace orbis
 				continue;
 
 			ID3D11ShaderResourceView* view = whiteTexture.Get();
+			bool isTarget = false;
 			if (command.textureId != 0 && command.textureId <= textures.size())
 			{
 				const auto& texture = textures[static_cast<std::size_t>(command.textureId - 1)];
-				if (texture)
-					view = texture.Get();
+				if (texture.view)
+				{
+					view = texture.view.Get();
+					isTarget = texture.target != nullptr;
+				}
 			}
 
 			if (!hasScissor || lastScissor.left != scissor.left || lastScissor.top != scissor.top ||
@@ -219,6 +249,12 @@ namespace orbis
 
 			if (lastView != view)
 			{
+				if (premultiplied != isTarget)
+				{
+					deviceContext->PSSetShader(isTarget ? targetShader.Get() : pixelShader.Get(), nullptr, 0);
+					deviceContext->OMSetBlendState(isTarget ? targetBlendState.Get() : blendState.Get(), nullptr, 0xFFFFFFFF);
+					premultiplied = isTarget;
+				}
 				deviceContext->PSSetShaderResources(0, 1, &view);
 				lastView = view;
 			}
@@ -240,7 +276,7 @@ namespace orbis
 		if (!view)
 			return {};
 
-		textures.push_back(std::move(view));
+		textures.push_back({ std::move(view), {}, image.width, image.height });
 		return { static_cast<std::uintptr_t>(textures.size()), image.width, image.height };
 	}
 
@@ -249,7 +285,87 @@ namespace orbis
 		if (texture.id == 0 || texture.id > textures.size())
 			return;
 
-		textures[static_cast<std::size_t>(texture.id - 1)].Reset();
+		textures[static_cast<std::size_t>(texture.id - 1)] = {};
+	}
+
+	D3D11Backend::TextureSlot* D3D11Backend::renderTarget(Texture texture) noexcept
+	{
+		if (!texture.id || texture.id > textures.size())
+			return nullptr;
+		auto& slot = textures[texture.id - 1];
+		return slot.target ? &slot : nullptr;
+	}
+
+	bool D3D11Backend::allocateTarget(TextureSlot& slot, UINT width, UINT height)
+	{
+		if (!valid() || !width || !height || width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+			height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)
+			return false;
+		if (slot.width == width && slot.height == height)
+			return true;
+		if (!targetShader && !createTargetPipeline())
+			return false;
+
+		D3D11_TEXTURE2D_DESC desc{};
+		desc.Width = width;
+		desc.Height = height;
+		desc.MipLevels = 1;
+		desc.ArraySize = 1;
+		desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+		desc.SampleDesc.Count = 1;
+		desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+
+		Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+		TextureSlot next;
+		if (FAILED(device->CreateTexture2D(&desc, nullptr, texture.GetAddressOf())) ||
+			FAILED(device->CreateRenderTargetView(texture.Get(), nullptr, next.target.GetAddressOf())) ||
+			FAILED(device->CreateShaderResourceView(texture.Get(), nullptr, next.view.GetAddressOf())))
+			return false;
+
+		next.width = width;
+		next.height = height;
+		slot = std::move(next);
+		return true;
+	}
+
+	Texture D3D11Backend::createRenderTarget(UINT width, UINT height)
+	{
+		TextureSlot slot;
+		if (!allocateTarget(slot, width, height))
+			return {};
+		textures.push_back(std::move(slot));
+		return { textures.size(), width, height };
+	}
+
+	bool D3D11Backend::resizeRenderTarget(Texture& texture, UINT width, UINT height)
+	{
+		auto* slot = renderTarget(texture);
+		if (!slot || !allocateTarget(*slot, width, height))
+			return false;
+		texture.width = width;
+		texture.height = height;
+		return true;
+	}
+
+	bool D3D11Backend::drawToTexture(Texture texture, const DrawData& data, Color clear)
+	{
+		const auto* slot = renderTarget(texture);
+		if (!slot || deviceContext->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE ||
+			data.displaySize != Vec2{ float(slot->width), float(slot->height) })
+			return false;
+
+		for (const auto& command : data.commands)
+			if (command.indexCount && command.textureId == texture.id)
+				return false;
+		const bool empty = data.commands.empty();
+		if (!empty && !prepare(data))
+			return false;
+
+		const float rgba[] = { clear.r * clear.a, clear.g * clear.a, clear.b * clear.a, clear.a };
+		deviceContext->ClearRenderTargetView(slot->target.Get(), rgba);
+		if (!empty)
+			drawPreservingState(data, slot->target.Get());
+		return true;
 	}
 
 	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> D3D11Backend::createTextureView(
@@ -407,49 +523,44 @@ namespace orbis
 			{
 				return input.color * texture0.Sample(sampler0, input.uv);
 			}
+
+			float4 psTarget(PSInput input) : SV_TARGET
+			{
+				float4 color = input.color * texture0.Sample(sampler0, input.uv);
+				return float4(color.rgb * input.color.a, color.a);
+			}
 			)";
+
+	static bool compileShader(const char* entry, const char* profile, ID3DBlob** output)
+	{
+		Microsoft::WRL::ComPtr<ID3DBlob> errors;
+		if (SUCCEEDED(D3DCompile(kShaderSource, sizeof(kShaderSource) - 1, nullptr, nullptr, nullptr,
+			entry, profile, 0, 0, output, errors.GetAddressOf())))
+			return true;
+		if (errors)
+			OutputDebugStringA(static_cast<const char*>(errors->GetBufferPointer()));
+		return false;
+	}
+
+	bool D3D11Backend::createTargetPipeline()
+	{
+		D3D11_BLEND_DESC desc{};
+		blendState->GetDesc(&desc);
+		desc.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+		Microsoft::WRL::ComPtr<ID3DBlob> shader;
+		return compileShader("psTarget", "ps_5_0", shader.GetAddressOf())
+			&& SUCCEEDED(device->CreateBlendState(&desc, targetBlendState.ReleaseAndGetAddressOf()))
+			&& SUCCEEDED(device->CreatePixelShader(shader->GetBufferPointer(), shader->GetBufferSize(),
+				nullptr, targetShader.GetAddressOf()));
+	}
 
 	bool D3D11Backend::createDeviceObjects()
 	{
 		Microsoft::WRL::ComPtr<ID3DBlob> vertexBlob;
 		Microsoft::WRL::ComPtr<ID3DBlob> pixelBlob;
-		Microsoft::WRL::ComPtr<ID3DBlob> errorBlob;
-
-		if (FAILED(D3DCompile(
-			kShaderSource,
-			sizeof(kShaderSource) - 1,
-			nullptr,
-			nullptr,
-			nullptr,
-			"vsMain",
-			"vs_5_0",
-			0,
-			0,
-			vertexBlob.GetAddressOf(),
-			errorBlob.ReleaseAndGetAddressOf())))
-		{
-			if (errorBlob)
-				OutputDebugStringA(static_cast<const char*>(errorBlob->GetBufferPointer()));
+		if (!compileShader("vsMain", "vs_5_0", vertexBlob.GetAddressOf()) ||
+			!compileShader("psMain", "ps_5_0", pixelBlob.GetAddressOf()))
 			return false;
-		}
-
-		if (FAILED(D3DCompile(
-			kShaderSource,
-			sizeof(kShaderSource) - 1,
-			nullptr,
-			nullptr,
-			nullptr,
-			"psMain",
-			"ps_5_0",
-			0,
-			0,
-			pixelBlob.GetAddressOf(),
-			errorBlob.ReleaseAndGetAddressOf())))
-		{
-			if (errorBlob)
-				OutputDebugStringA(static_cast<const char*>(errorBlob->GetBufferPointer()));
-			return false;
-		}
 
 		if (FAILED(device->CreateVertexShader(
 			vertexBlob->GetBufferPointer(),
