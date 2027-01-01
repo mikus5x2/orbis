@@ -532,7 +532,7 @@ namespace orbis
 		Vec2 cursorPosition;
 		Rect contentRegion;
 		Vec2 padding;
-		Vec2 itemSpacing = Theme{}.spacing.itemSpacing;
+		Vec2 itemSpacing = theme.spacing.itemSpacing;
 		std::vector<LayoutState> layoutStack;
 		std::vector<ContainerState> containerStack;
 		std::vector<Align> alignmentStack;
@@ -2199,7 +2199,9 @@ namespace orbis
 
 		const Color white{ 1, 1, 1 };
 		const Color black{};
+		const auto& colors = impl->theme.colors;
 		const Color clear{ 0, 0, 0, 0 };
+		const Color shadowEdge{ colors.pickerShadow.r, colors.pickerShadow.g, colors.pickerShadow.b, 0 };
 		const Color pure = state.tint();
 		fillRect(plane, Gradient{ white, pure, pure, white });
 		fillRect(plane, Gradient{ clear, clear, black, black });
@@ -2212,26 +2214,26 @@ namespace orbis
 
 		const auto handle = [&](Vec2 center, float radius)
 		{
-			fillCircle(center + Vec2{ 1, 2 }, radius + 7, Color::hex(0, 0.75f), clear);
+			fillCircle(center + Vec2{ 1, 2 }, radius + 7, colors.pickerShadow, shadowEdge);
 			fillCircle(center, radius, white);
 		};
 		handle({ plane.x + width * state.saturation, plane.y + height * (1 - state.brightness) }, 9);
 		const float hueX = hue.x + width * state.hue / 6;
-		fillRect({ hueX - 8, hue.y - 7, 16, 26 }, Color::hex(0, 0.24f), 8);
+		fillRect({ hueX - 8, hue.y - 7, 16, 26 }, colors.hueShadow, 8);
 		fillRect({ hueX - 7, hue.y - 7, 14, 24 }, white, 7);
 		fillRect({ hueX - 3.5f, hue.y - 3.5f, 7, 17 }, pure, 3.5f);
 
 		if (showPreview)
 		{
 			const Rect preview{ hex.right() + 8, hex.y, 36, fieldHeight };
-			fillRect(preview, impl->theme.colors.border, 4);
+			fillRect(preview, colors.border, 4);
 			fillRect({ preview.x + 1, preview.y + 1, preview.width - 2, preview.height - 2 }, color, 3);
 		}
-		fillRect(alpha, Color::hex(0xCCCCCC));
+		fillRect(alpha, colors.checkerLight);
 		const int cells = std::max(1, static_cast<int>(width / 5));
 		const float cell = width / cells;
 		for (int i = 0; i < cells; ++i)
-			fillRect({ alpha.x + i * cell, alpha.y + (i % 2) * 5, cell, 5 }, Color::hex(0x999999));
+			fillRect({ alpha.x + i * cell, alpha.y + (i % 2) * 5, cell, 5 }, colors.checkerDark);
 		const Color transparent{ color.r, color.g, color.b, 0 };
 		const Color opaque{ color.r, color.g, color.b, 1 };
 		fillRect(alpha, Gradient{ transparent, opaque, opaque, transparent });
@@ -3252,7 +3254,6 @@ namespace orbis
 		const Rect content = contentRegion();
 		const float left = content.x + side;
 		const float available = content.width - side;
-		const Color danger = Color::hex(0xF07880);
 		const auto& icons = impl->theme.icons;
 		auto caption = [&](Rect area, std::string_view text, Color tint, std::uint32_t icon)
 		{
@@ -3351,7 +3352,7 @@ namespace orbis
 		fieldText({ left + 6, content.y + pitch * 3, available - 10, height },
 			binding.mode == BindMode::hold ? "on while held" : "switch on each press", colors.textDisabled);
 		fillRect({ left, content.y + pitch * 4 - 3, available, 1 }, colors.border);
-		if (entry({ left, content.y + pitch * 4, available, height }, "delete binding", danger, icons.remove))
+		if (entry({ left, content.y + pitch * 4, available, height }, "delete binding", colors.danger, icons.remove))
 		{
 			binding = {};
 			closeCurrentPopup();
@@ -3439,9 +3440,10 @@ namespace orbis
 		const Rect card{ x, y, width, height };
 		const auto& colors = impl->theme.colors;
 		beginOverlay({ x - 5, y - 5, width + 10, height + 12 });
-		fillRect({ x - 2, y + 2, width + 4, height + 3 }, Color::hex(0, 0.25f), 12);
-		fillRect(card, colors.border, 10);
-		fillRect({ x + 1, y + 1, width - 2, height - 2 }, colors.background, 9);
+		const float rounding = impl->theme.rounding.tooltip;
+		fillRect({ x - 2, y + 2, width + 4, height + 3 }, colors.tooltipShadow, rounding > 0 ? rounding + 2 : 0);
+		fillRect(card, colors.border, rounding);
+		fillRect({ x + 1, y + 1, width - 2, height - 2 }, colors.background, std::max(0.0f, rounding - 1));
 		if (hasIcon)
 			drawIcon({ x + 14, y + 10 + (line - 16) * 0.5f, 16, 16 }, *glyph, colors.accent);
 		fieldText({ x + 14 + indent, y + 10, width - 28 - indent, line }, title, colors.text);

@@ -167,7 +167,7 @@ namespace
 
 		ui.beginHorizontal();
 		ui.sidebar("pages", page, { lucide::kHouse, lucide::kPalette, lucide::kSettings });
-		ui.pushPadding({ 12.0f, 12.0f });
+		ui.pushPadding(theme.spacing.pagePadding);
 		ui.pushId(page);
 		if (page == 0)
 		{
@@ -247,7 +247,7 @@ namespace
 				changed |= ui.toggle("custom text", customText, textColor, lucide::kType);
 				if (changed)
 				{
-					theme.colors.text = customText ? textColor : orbis::Color::hex(0xFFFFFF);
+					theme.colors.text = customText ? textColor : orbis::Theme::Colors{}.text;
 					ui.setTheme(theme);
 				}
 				ui.endSection();
@@ -330,15 +330,6 @@ int main()
 	float atlasScale = 0.0f;
 
 	orbis::Theme theme{
-		.colors = {
-			.text = orbis::Color::hex(0xFFFFFF),
-			.button = orbis::Color::hex(0x1E1E1E),
-			.buttonHovered = orbis::Color::hex(0x2D2D2D),
-			.buttonActive = orbis::Color::hex(0x4A4A4A),
-			.accent = orbis::Color::hex(0x7B8FCB)
-		},
-		.rounding = { .frame = 6.0f, .popup = 10.0f },
-		.spacing = { .windowPadding = { 1.0f, 1.0f } },
 		.icons = { lucide::kKeyboard, lucide::kToggleLeft, lucide::kPower, lucide::kCopy,
 			lucide::kRotateCcw, lucide::kTrash2 }
 	};
@@ -347,7 +338,6 @@ int main()
 	ShowWindow(window, SW_SHOWDEFAULT);
 	UpdateWindow(window);
 
-	constexpr float clearColor[] = { 0.047f, 0.047f, 0.06f, 1.0f };
 	bool running = true;
 	using Clock = std::chrono::steady_clock;
 	auto sampleStart = Clock::now();
@@ -407,6 +397,8 @@ int main()
 		ui.render();
 
 		deviceContext->OMSetRenderTargets(1, renderTarget.GetAddressOf(), nullptr);
+		const auto& canvas = theme.colors.canvas;
+		const float clearColor[] = { canvas.r, canvas.g, canvas.b, canvas.a };
 		deviceContext->ClearRenderTargetView(renderTarget.Get(), clearColor);
 		renderer.drawFinalPass(ui.drawData());
 

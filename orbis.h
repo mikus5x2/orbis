@@ -280,28 +280,37 @@ namespace orbis
 			Color text = Color::hex(0xFFFFFF);
 			Color textDisabled = Color::hex(0x808080);
 			Color border = Color::hex(0x3F3F46);
-			Color button = Color::hex(0x333337);
-			Color buttonHovered = Color::hex(0x45454B);
-			Color buttonActive = Color::hex(0x007ACC);
-			Color accent = Color::hex(0x007ACC);
+			Color button = Color::hex(0x1E1E1E);
+			Color buttonHovered = Color::hex(0x2D2D2D);
+			Color buttonActive = Color::hex(0x4A4A4A);
+			Color accent = Color::hex(0x7B8FCB);
+			Color canvas{ 0.047f, 0.047f, 0.06f, 1.0f };
+			Color danger = Color::hex(0xF07880);
+			Color tooltipShadow = Color::hex(0, 0.25f);
+			Color pickerShadow = Color::hex(0, 0.75f);
+			Color hueShadow = Color::hex(0, 0.24f);
+			Color checkerLight = Color::hex(0xCCCCCC);
+			Color checkerDark = Color::hex(0x999999);
 		};
 
 		struct Rounding
 		{
 			float window = 0.0f;
 			float child = 0.0f;
-			float frame = 0.0f;
-			float popup = 0.0f;
+			float frame = 6.0f;
+			float popup = 10.0f;
 			float section = 6.0f;
+			float tooltip = 10.0f;
 		};
 
 		struct Spacing
 		{
 			Vec2 itemSpacing{ 8.0f, 6.0f };
-			Vec2 windowPadding{ 12.0f, 12.0f };
+			Vec2 windowPadding{ 1.0f, 1.0f };
 			Vec2 framePadding{ 8.0f, 4.0f };
 			float indent = 20.0f;
 			Vec2 sectionPadding{ 12.0f, 10.0f };
+			Vec2 pagePadding{ 12.0f, 12.0f };
 		};
 
 		struct Icons
