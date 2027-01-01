@@ -350,6 +350,8 @@ namespace orbis
 		float scale = 1.0f;
 		std::uintptr_t atlasTextureId = 0;
 		Vec2 whiteUv{ 0.5f, 0.5f };
+		Rect shadowUv{};
+		Rect glowUv{};
 		enum class LayoutDirection : std::uint8_t
 		{
 			vertical,
@@ -1101,6 +1103,47 @@ namespace orbis
 		}
 	}
 
+	void Context::shadow(Rect rect, Color color, float radius, Vec2 offset)
+	{
+		if (!impl->theme.shadows.enabled || impl->shadowUv.width <= 0 || impl->shadowUv.height <= 0 ||
+			radius <= 0 || color.a <= 0 || rect.width <= 0 || rect.height <= 0)
+			return;
+		const Rect bounds = impl->toPixels(rect);
+		const Vec2 shift = impl->toPixels(offset);
+		const float extent = radius * impl->scale;
+		if (!Impl::visible({ bounds.x + shift.x, bounds.y + shift.y, bounds.width, bounds.height },
+			impl->drawClip(), extent))
+			return;
+		impl->submitShape([&](DrawData& data)
+		{
+			detail::addShadow(data, bounds, impl->shadowUv, color.packed(), extent, shift);
+		});
+	}
+
+	void Context::glow(Rect rect, Color color, float radius)
+	{
+		if (!impl->theme.glow.enabled || impl->glowUv.width <= 0 || radius <= 0 ||
+			color.a <= 0 || rect.width <= 0 || rect.height <= 0)
+			return;
+		const Rect bounds = impl->toPixels(rect);
+		const float extent = radius * impl->scale;
+		if (!Impl::visible(bounds, impl->drawClip(), extent))
+			return;
+		impl->submitShape([&](DrawData& data)
+		{
+			detail::addGlow(data, bounds, impl->glowUv, color.packed(), extent);
+		});
+	}
+
+	void Context::accentGlow(Rect rect, float strength)
+	{
+		const auto& theme = impl->theme;
+		Color tint = theme.colors.accent;
+		tint.a *= theme.glow.intensity * strength;
+		if (tint.a >= 0.5f / 255.0f)
+			glow(rect, tint, theme.glow.radius);
+	}
+
 	void Context::fillRect(Rect rect, Color color, float rounding)
 	{
 		if (rect.width <= 0.0f || rect.height <= 0.0f)
@@ -1298,8 +1341,10 @@ namespace orbis
 		}, texture.id);
 	}
 
-	void Context::setAtlas(Texture texture, Vec2 whiteUv)
+	void Context::setAtlas(Texture texture, Vec2 whiteUv, Rect shadowUv)
 	{
+		impl->glowUv = {};
+		impl->shadowUv = texture.id ? shadowUv : Rect{};
 		if (texture.id == 0)
 		{
 			impl->atlasTextureId = 0;
@@ -1309,6 +1354,13 @@ namespace orbis
 
 		impl->atlasTextureId = texture.id;
 		impl->whiteUv = whiteUv;
+	}
+
+	void Context::setFontAtlas(const FontAtlas& atlas, Texture texture)
+	{
+		setAtlas(texture, atlas.whiteUv, atlas.shadowUv);
+		if (texture.id)
+			impl->glowUv = atlas.glowUv;
 	}
 
 	void Context::setFont(const Font& font, Texture texture)
@@ -1392,6 +1444,16 @@ namespace orbis
 		Impl::pushOverride(impl->styleStack, impl->theme.sizing, field, value);
 	}
 
+	void Context::pushStyle(float Theme::Shadows::* field, float value)
+	{
+		Impl::pushOverride(impl->styleStack, impl->theme.shadows, field, value);
+	}
+
+	void Context::pushStyle(float Theme::Glow::* field, float value)
+	{
+		Impl::pushOverride(impl->styleStack, impl->theme.glow, field, value);
+	}
+
 	void Context::pushStyle(Vec2 Theme::Spacing::* field, Vec2 value)
 	{
 		Impl::pushOverride(impl->styleStack, impl->theme.spacing, field, value);
@@ -1405,6 +1467,24 @@ namespace orbis
 	DrawList::DrawList(Context& context, Layer layer) noexcept
 		: context(&context), layer(layer)
 	{
+	}
+
+	void DrawList::shadow(Rect rect, Color color, float radius, Vec2 offset)
+	{
+		if (!context)
+			return;
+		context->beginDrawList(layer);
+		context->shadow(rect, color, radius, offset);
+		context->endDrawList();
+	}
+
+	void DrawList::glow(Rect rect, Color color, float radius)
+	{
+		if (!context)
+			return;
+		context->beginDrawList(layer);
+		context->glow(rect, color, radius);
+		context->endDrawList();
 	}
 
 	void DrawList::fillRect(Rect rect, Color color, float rounding)
@@ -1920,6 +2000,7 @@ namespace orbis
 			background = mix(mix(base, colors.text, 0.15f * t.hover), mix(base, colors.buttonActive, 0.45f), t.press);
 			background.a = base.a;
 		}
+		accentGlow(frame, t.selection);
 		fillRect(frame, background, rounding);
 
 		if (isSwitch)
@@ -2033,11 +2114,12 @@ namespace orbis
 		const float thumbX = start + travel * ratio;
 		const float centerY = trackHit.y + 10.0f;
 		const float split = ratio <= 0.0f ? origin.x : ratio >= 1.0f ? row.right() : thumbX;
+		const auto t = interaction(sliderId, hovered, impl->activeId == sliderId);
+		accentGlow({ thumbX - 6, centerY - 6, 12, 12 }, std::max(t.hover, t.press));
 		if (ratio < 1.0f)
 			fillRect({ split, centerY - 2.0f, row.right() - split, 4.0f }, colors.border, 2.0f);
 		if (ratio > 0.0f)
 			fillRect({ origin.x, centerY - 2.0f, split - origin.x, 4.0f }, colors.accent, 2.0f);
-		const auto t = interaction(sliderId, hovered, impl->activeId == sliderId);
 		fillCircle({ thumbX, centerY }, 6.0f + t.hover - t.press * 0.6f, colors.text);
 		return changed;
 	}
@@ -2236,7 +2318,11 @@ namespace orbis
 			const auto t = interaction(hashBytes(group, &i, sizeof(i)), hovered == i, hovered == i && activeId());
 			drawHighlight({ cell.x, cell.y, step, height - 2 }, t, theme.rounding.frame);
 			if (active)
-				fillRect({ origin.x + indicator * step, row.bottom() - 2, step, 2 }, colors.accent);
+			{
+				const Rect underline{ origin.x + indicator * step, row.bottom() - 2, step, 2 };
+				accentGlow(underline, 0.65f);
+				fillRect(underline, colors.accent);
+			}
 			const auto title = labels[i].substr(0, labels[i].find('\n'));
 			const float labelWidth = measureText(title).x;
 			const bool overflow = labelWidth > step;
@@ -2296,6 +2382,7 @@ namespace orbis
 			{
 				Color highlight = mix(colors.buttonHovered, colors.accent, t.selection);
 				highlight.a *= emphasis;
+				accentGlow(item, t.selection * 1.5f);
 				fillCircle({ item.x + side * 0.5f, item.y + side * 0.5f }, side * 0.5f - t.press, highlight);
 			}
 			const Glyph* glyph = findGlyph(impl->iconFont, icons[i]);
@@ -3308,6 +3395,8 @@ namespace orbis
 
 		const Rect track{ origin.x, origin.y + header, width, height };
 		const float rounding = std::min(width, height) * 0.5f;
+		if (ratio > 0)
+			accentGlow({ track.x, track.y, width * ratio, height }, 0.7f * std::min(1.0f, width * ratio / height));
 		if (ratio < 1)
 			fillRect(track, colors.border, rounding);
 		if (ratio > 0)
@@ -3418,6 +3507,7 @@ namespace orbis
 		const Impl::SavedState savedState = impl->saveState();
 		pushZ(static_cast<int>(index));
 
+		shadow(rect, theme.colors.windowShadow, theme.shadows.window, { 0, theme.shadows.window * 0.25f });
 		fillRect(rect, theme.colors.window, theme.rounding.window);
 		fillRect({ rect.x, rect.y, rect.width, titleBarHeight }, theme.colors.child);
 		strokeRect(rect, theme.colors.border, 1.0f, theme.rounding.window);
@@ -3792,9 +3882,10 @@ namespace orbis
 			std::max(6.0f, mouse.y - height - 12);
 		const Rect card{ x, y, width, height };
 		const auto& colors = impl->theme.colors;
-		beginOverlay({ x - 5, y - 5, width + 10, height + 12 });
+		const float radius = std::max(0.0f, impl->theme.shadows.tooltip);
+		beginOverlay({ x - radius, y - radius, width + 2 * radius, height + 2.25f * radius });
 		const float rounding = impl->theme.rounding.tooltip;
-		fillRect({ x - 2, y + 2, width + 4, height + 3 }, colors.tooltipShadow, rounding > 0 ? rounding + 2 : 0);
+		shadow(card, colors.tooltipShadow, radius, { 0, radius * 0.25f });
 		fillRect(card, colors.border, rounding);
 		fillRect({ x + 1, y + 1, width - 2, height - 2 }, colors.background, std::max(0.0f, rounding - 1));
 		if (hasIcon)
@@ -3969,6 +4060,7 @@ namespace orbis
 			setWantCaptureMouse(true);
 
 		const Theme& theme = impl->theme;
+		shadow(rect, theme.colors.popupShadow, theme.shadows.popup, { 0, theme.shadows.popup * 0.25f });
 		fillRect(rect, theme.colors.window, theme.rounding.popup);
 		strokeRect(rect, theme.colors.border, 1.0f, theme.rounding.popup);
 
@@ -4233,12 +4325,18 @@ namespace orbis
 		auto& commands = impl->layers[static_cast<std::size_t>(impl->activeLayer())].commands;
 		const Rect clip = impl->currentClip();
 		const Rect rect = impl->toPixels(card);
-		if (rect.width > 0 && clip.width > 0 && clip.height > 0 && Impl::visible(rect, clip))
+		const auto& theme = impl->theme;
+		const float shadowSize = theme.shadows.enabled && impl->shadowUv.width > 0 && theme.colors.sectionShadow.a > 0
+			? theme.shadows.section * impl->scale : 0;
+		if (rect.width > 0 && clip.width > 0 && clip.height > 0 &&
+			Impl::visible(rect, clip, std::max(2.0f, shadowSize * 1.25f)))
 		{
 			auto& data = impl->data;
 			const auto firstVertex = data.vertices.size();
 			const auto offset = static_cast<Index>(data.indices.size());
-			const auto& theme = impl->theme;
+			if (shadowSize > 0)
+				detail::addShadow(data, rect, impl->shadowUv, theme.colors.sectionShadow.packed(),
+					shadowSize, { 0, shadowSize * 0.25f });
 			const float radius = std::min({ theme.rounding.section * impl->scale, rect.width * 0.5f, rect.height * 0.5f });
 			const auto paint = [&](Rect bounds, float rounding, Color color)
 			{

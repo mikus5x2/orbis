@@ -316,6 +316,67 @@ namespace orbis::detail
 		addQuad(data, quad, topLeft, topRight, bottomRight, bottomLeft, whiteUv);
 	}
 
+	void addShadow(DrawData& data, Rect rect, Rect uv, std::uint32_t color, float radius, Vec2 offset)
+	{
+		const float left = rect.x + offset.x;
+		const float top = rect.y + offset.y;
+		const float right = left + rect.width;
+		const float bottom = top + rect.height;
+		const float insetX = std::min(radius, rect.width * 0.5f);
+		const float insetY = std::min(radius, rect.height * 0.5f);
+		const float x[]{ left - radius, left + insetX, right - insetX, right + radius };
+		const float y[]{ top - radius, top + insetY, bottom - insetY, bottom + radius };
+		const float u[]{ uv.x, uv.right(), uv.right(), uv.x };
+		const float v[]{ uv.y, uv.bottom(), uv.bottom(), uv.y };
+		const Index base = static_cast<Index>(data.vertices.size());
+		for (int row = 0; row < 4; ++row)
+			for (int col = 0; col < 4; ++col)
+				addVertex(data, { x[col], y[row] }, { u[col], v[row] }, color);
+
+		constexpr Index grid[]{
+			0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6,
+			4, 5, 9, 4, 9, 8, 6, 7, 11, 6, 11, 10,
+			8, 9, 13, 8, 13, 12, 9, 10, 14, 9, 14, 13, 10, 11, 15, 10, 15, 14,
+			5, 6, 10, 5, 10, 9
+		};
+		const bool exposed = std::abs(offset.x) > insetX || std::abs(offset.y) > insetY;
+		const std::size_t count = exposed ? 54 : 48;
+		const auto start = data.indices.size();
+		data.indices.resize(start + count);
+		for (std::size_t i = 0; i < count; ++i)
+			data.indices[start + i] = base + grid[i];
+	}
+
+	void addGlow(DrawData& data, Rect rect, Rect uv, std::uint32_t color, float radius)
+	{
+		const Rect outer{ rect.x - radius, rect.y - radius, rect.width + 2 * radius, rect.height + 2 * radius };
+		if (rect.width == rect.height)
+		{
+			addTexturedQuad(data, outer, uv, color);
+			return;
+		}
+
+		const bool vertical = rect.height > rect.width;
+		const float start = vertical ? outer.y : outer.x;
+		const float end = vertical ? outer.bottom() : outer.right();
+		const float cap = std::min(outer.width, outer.height) * 0.5f;
+		const float axis[]{ start, start + cap, end - cap, end };
+		const float mid = uv.x + uv.width * 0.5f;
+		const float u[]{ uv.x, mid, mid, uv.right() };
+		const Index base = static_cast<Index>(data.vertices.size());
+		for (int i = 0; i < 4; ++i)
+		{
+			const Vec2 a = vertical ? Vec2{ outer.right(), axis[i] } : Vec2{ axis[i], outer.y };
+			const Vec2 b = vertical ? Vec2{ outer.x, axis[i] } : Vec2{ axis[i], outer.bottom() };
+			addVertex(data, a, { u[i], uv.y }, color);
+			addVertex(data, b, { u[i], uv.bottom() }, color);
+		}
+		data.indices.insert(data.indices.end(), {
+			base, base + 2, base + 3, base, base + 3, base + 1,
+			base + 2, base + 4, base + 5, base + 2, base + 5, base + 3,
+			base + 4, base + 6, base + 7, base + 4, base + 7, base + 5 });
+	}
+
 	void addTexturedQuad(DrawData& data, Rect rect, Rect uv, std::uint32_t color)
 	{
 		const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());

@@ -258,6 +258,8 @@ namespace orbis
 		Image image;
 		std::vector<Font> fonts;
 		Vec2 whiteUv;
+		Rect shadowUv;
+		Rect glowUv;
 	};
 
 	struct FontSource
@@ -320,11 +322,14 @@ namespace orbis
 			Color accent = Color::hex(0x7B8FCB);
 			Color canvas{ 0.047f, 0.047f, 0.06f, 1.0f };
 			Color danger = Color::hex(0xF07880);
-			Color tooltipShadow = Color::hex(0, 0.25f);
+			Color tooltipShadow = Color::hex(0, 0.46f);
 			Color pickerShadow = Color::hex(0, 0.75f);
 			Color hueShadow = Color::hex(0, 0.24f);
 			Color checkerLight = Color::hex(0xCCCCCC);
 			Color checkerDark = Color::hex(0x999999);
+			Color windowShadow = Color::hex(0, 0.52f);
+			Color sectionShadow = Color::hex(0, 0.22f);
+			Color popupShadow = Color::hex(0, 0.54f);
 		};
 
 		struct Rounding
@@ -361,6 +366,22 @@ namespace orbis
 			float sidebarGap = 6.0f;
 		};
 
+		struct Shadows
+		{
+			bool enabled = true;
+			float window = 24.0f;
+			float section = 8.0f;
+			float popup = 18.0f;
+			float tooltip = 14.0f;
+		};
+
+		struct Glow
+		{
+			bool enabled = true;
+			float intensity = 0.18f;
+			float radius = 8.0f;
+		};
+
 		struct Motion
 		{
 			bool enabled = true;
@@ -388,6 +409,8 @@ namespace orbis
 		Icons icons;
 		Sizing sizing;
 		Motion motion;
+		Shadows shadows;
+		Glow glow;
 	};
 
 	using Index = std::uint32_t;
@@ -476,6 +499,8 @@ namespace orbis
 	class DrawList
 	{
 	public:
+		void shadow(Rect rect, Color color, float radius, Vec2 offset = {});
+		void glow(Rect rect, Color color, float radius);
 		void fillRect(Rect rect, Color color, float rounding = 0.0f);
 		void fillRect(Rect rect, const Gradient& gradient, float rounding = 0.0f);
 		void strokeRect(Rect rect, Color color, float thickness = 1.0f, float rounding = 0.0f);
@@ -506,6 +531,8 @@ namespace orbis
 		void newFrame();
 		void newFrame(float deltaSeconds);
 		void render();
+		void shadow(Rect rect, Color color, float radius, Vec2 offset = {});
+		void glow(Rect rect, Color color, float radius);
 		void fillRect(Rect rect, Color color, float rounding = 0.0f);
 		void fillRect(Rect rect, const Gradient& gradient, float rounding = 0.0f);
 		void strokeRect(Rect rect, Color color, float thickness = 1.0f, float rounding = 0.0f);
@@ -575,7 +602,8 @@ namespace orbis
 		void setClipboardCallbacks(std::function<std::string()> read, std::function<bool(std::string_view)> write);
 		void setIconFont(const Font& font, Texture texture);
 		Vec2 measureText(std::string_view text, const Font& font) const noexcept;
-		void setAtlas(Texture texture, Vec2 whiteUv);
+		void setAtlas(Texture texture, Vec2 whiteUv, Rect shadowUv = {});
+		void setFontAtlas(const FontAtlas& atlas, Texture texture);
 		void setFont(const Font& font, Texture texture);
 		void setFont(FontRole role, const Font& font, Texture texture);
 		void pushFont(FontRole role);
@@ -589,6 +617,8 @@ namespace orbis
 		void pushStyle(float Theme::Rounding::* field, float value);
 		void pushStyle(float Theme::Spacing::* field, float value);
 		void pushStyle(float Theme::Sizing::* field, float value);
+		void pushStyle(float Theme::Shadows::* field, float value);
+		void pushStyle(float Theme::Glow::* field, float value);
 		void pushStyle(Vec2 Theme::Spacing::* field, Vec2 value);
 		void popStyle(std::size_t count = 1) noexcept;
 		DrawList backgroundDrawList() noexcept;
@@ -733,6 +763,7 @@ namespace orbis
 		Interaction interaction(Id widget, bool hovered, bool held, int selection = -1);
 		Color buttonColor(ButtonState state, const Theme::Colors& colors);
 		void drawHighlight(Rect bounds, Interaction motion, float rounding);
+		void accentGlow(Rect rect, float strength);
 
 		struct NumericInput;
 		bool editField(std::string_view key, std::string& buffer, std::string_view placeholder, NumericInput* number,

@@ -4,6 +4,8 @@
 
 namespace orbis::detail
 {
+	void addShadow(DrawData& data, Rect rect, Rect uv, std::uint32_t color, float radius, Vec2 offset);
+	void addGlow(DrawData& data, Rect rect, Rect uv, std::uint32_t color, float radius);
 	void addQuad(DrawData& data, Rect rect, std::uint32_t color, Vec2 whiteUv);
 	void addQuad(DrawData& data, Rect rect, const Gradient& gradient, Vec2 whiteUv);
 	void addGradientQuad(DrawData& data, Rect bounds, const Gradient& gradient, Rect quad, Vec2 whiteUv);

@@ -271,6 +271,8 @@ namespace
 				ui.sliderFloat("spacing", spacing, 0.0f, 16.0f, " px", 1);
 				bool changed = ui.toggle("animations", theme.motion.enabled, lucide::kToggleLeft);
 				changed |= ui.sliderFloat("animation speed", theme.motion.speed, 0.25f, 2.0f, "x", 2);
+				changed |= ui.toggle("soft shadows", theme.shadows.enabled, lucide::kLayers);
+				changed |= ui.toggle("accent glow", theme.glow.enabled, lucide::kPalette);
 				if (changed)
 					ui.setTheme(theme);
 				ui.endSection();
@@ -403,7 +405,7 @@ int main()
 			atlas = std::move(newAtlas);
 			atlasTexture = newTexture;
 			atlasScale = ui.scale();
-			ui.setAtlas(atlasTexture, atlas.whiteUv);
+			ui.setFontAtlas(atlas, atlasTexture);
 			ui.setFont(atlas.fonts[0], atlasTexture);
 			ui.setIconFont(atlas.fonts[1], atlasTexture);
 		}

@@ -30,6 +30,34 @@ The default durations in seconds are 0.12 for hover, 0.065 for press, 0.16 for t
 
 Use `orbis::ease(orbis::Easing::outCubic, progress)` with normalized progress for custom transitions. Available curves are `linear`, `inQuad`, `outQuad`, `inOutQuad`, `outCubic` and `smoothstep`.
 
+## Soft shadows
+
+Bind the atlas after loading it and whenever the DPI changes. This registers the white pixel, shadow gradient and glow gradient. Set the text and icon fonts separately.
+
+```cpp
+ui.setFontAtlas(atlas, atlasTexture);
+```
+
+Windows, section cards, popups and tooltips share a 32×32 gradient in the font atlas. Adjust their radii in `theme.shadows` and their colors in `theme.colors`. Set `theme.shadows.enabled = false` to skip shadow geometry. The demo exposes this switch under Appearance → Layout. The two-argument `setAtlas` call leaves shadows off for atlases without a gradient.
+
+For custom panels, draw the shadow immediately before its opaque surface. Orbis skips the covered center. Radius and offset use the same logical units as the panel.
+
+```cpp
+ui.shadow(bounds, orbis::Color::hex(0, 0.4f), 16, { 0, 4 });
+ui.fillRect(bounds, ui.theme().colors.child, 6);
+```
+
+## Accent glow
+
+The glow follows the accent color on selected navigation items, active tabs, checked controls and progress fills. Slider thumbs light up on hover and drag. Adjust `theme.glow.intensity` and `theme.glow.radius` for built-in widgets. The defaults are 0.18 and 8 logical pixels. Switch off `theme.glow.enabled` to skip all glow geometry independently of shadows. The demo exposes **Accent glow** under **Appearance → Layout**.
+
+For custom controls, draw the glow before the control. Its color and alpha come from the supplied tint. Square bounds produce a circular glow and wider or taller bounds stretch its center. Both use a shared 33×33 atlas tile. The lower-level `setAtlas` call leaves glow disabled.
+
+```cpp
+ui.glow(bounds, orbis::Color::hex(0x7B8FCB, 0.16f), 8);
+ui.fillRect(bounds, ui.theme().colors.accent, 6);
+```
+
 ## DX11 rendering
 
 Use `draw()` to restore the previous pipeline state after rendering. If Orbis draws last before presentation, `drawFinalPass()` skips state capture and restoration. Rebind the pipeline state your application needs before its next draw.

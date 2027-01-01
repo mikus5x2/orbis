@@ -1,6 +1,7 @@
 #include "orbis.h"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 
 #define STB_TRUETYPE_IMPLEMENTATION
@@ -41,8 +42,40 @@ namespace orbis
 		constexpr int kOversample = 2;
 		constexpr int kPadding = 1;
 		constexpr int kReservedRows = 2;
+		constexpr int kShadowSize = 32;
+		constexpr int kGlowSize = 33;
 		constexpr int kMinAtlasSize = 256;
 		constexpr int kMaxAtlasSize = 4096;
+
+		void bakeShadow(unsigned char* pixels, int stride)
+		{
+			float ramp[kShadowSize];
+			for (int i = 0; i < kShadowSize; ++i)
+			{
+				const float t = static_cast<float>(i) / (kShadowSize - 1);
+				ramp[i] = 0.5f + 0.5f * std::erf((t - 0.5f) * 4.2426407f);
+			}
+			for (int y = 0; y < kShadowSize; ++y)
+				for (int x = 0; x < kShadowSize; ++x)
+					pixels[y * stride + x] = static_cast<unsigned char>(255 * ramp[x] * ramp[y] + 0.5f);
+		}
+
+		void bakeGlow(unsigned char* pixels, int stride)
+		{
+			constexpr int center = kGlowSize / 2;
+			float weights[kGlowSize];
+			for (int i = 0; i < kGlowSize; ++i)
+			{
+				const float t = static_cast<float>(i - center) / center;
+				weights[i] = std::exp2(-4.0f * t * t);
+			}
+			for (int y = 0; y < kGlowSize; ++y)
+				for (int x = 0; x < kGlowSize; ++x)
+				{
+					const float alpha = std::max(0.0f, (16 * weights[x] * weights[y] - 1) / 15);
+					pixels[y * stride + x] = static_cast<unsigned char>(255 * alpha + 0.5f);
+				}
+		}
 
 		Vec2 inkCenterOffset(const stbtt_packedchar& glyph, const unsigned char* bitmap, int stride, float scale)
 		{
@@ -169,6 +202,9 @@ namespace orbis
 
 		std::vector<unsigned char> bitmap;
 		int atlasSize = 0;
+		stbrp_rect tile{};
+		tile.w = kShadowSize + kGlowSize + 3 * kPadding;
+		tile.h = std::max(kShadowSize, kGlowSize) + 2 * kPadding;
 		for (int candidate = kMinAtlasSize; candidate <= kMaxAtlasSize; candidate *= 2)
 		{
 			bitmap.assign(static_cast<std::size_t>(candidate) * candidate, 0);
@@ -192,6 +228,8 @@ namespace orbis
 					break;
 				}
 			}
+			if (packedAll)
+				stbtt_PackFontRangesPackRects(&context, &tile, 1);
 			stbtt_PackEnd(&context);
 
 			if (packedAll)
@@ -204,17 +242,35 @@ namespace orbis
 		if (atlasSize == 0)
 			return {};
 
-		const std::size_t whiteStart = static_cast<std::size_t>(atlasSize - kReservedRows) * atlasSize;
+		int atlasHeight = atlasSize;
+		if (!tile.was_packed)
+		{
+			tile.x = 0;
+			tile.y = atlasSize - kReservedRows;
+			atlasHeight += tile.h;
+			bitmap.resize(static_cast<std::size_t>(atlasSize) * atlasHeight);
+		}
+		const int shadowX = tile.x + kPadding;
+		const int shadowY = tile.y + kPadding;
+		bakeShadow(bitmap.data() + shadowY * atlasSize + shadowX, atlasSize);
+		const int glowX = shadowX + kShadowSize + kPadding;
+		bakeGlow(bitmap.data() + shadowY * atlasSize + glowX, atlasSize);
+		const std::size_t whiteStart = static_cast<std::size_t>(atlasHeight - kReservedRows) * atlasSize;
 		FontAtlas atlas;
 		atlas.image.width = static_cast<std::uint32_t>(atlasSize);
-		atlas.image.height = static_cast<std::uint32_t>(atlasSize);
+		atlas.image.height = static_cast<std::uint32_t>(atlasHeight);
 		atlas.image.pixels.resize(bitmap.size() * 4, 255);
 		for (std::size_t i = 0; i < whiteStart; ++i)
 			atlas.image.pixels[i * 4 + 3] = bitmap[i];
 
 		const float invSize = 1.0f / static_cast<float>(atlasSize);
+		const float invHeight = 1.0f / static_cast<float>(atlasHeight);
 		const float invScale = 1.0f / scale;
-		atlas.whiteUv = { invSize, static_cast<float>(atlasSize - 1) * invSize };
+		atlas.whiteUv = { invSize, static_cast<float>(atlasHeight - 1) * invHeight };
+		atlas.shadowUv = { (shadowX + 0.5f) * invSize, (shadowY + 0.5f) * invHeight,
+			(kShadowSize - 1) * invSize, (kShadowSize - 1) * invHeight };
+		atlas.glowUv = { (glowX + 0.5f) * invSize, (shadowY + 0.5f) * invHeight,
+			(kGlowSize - 1) * invSize, (kGlowSize - 1) * invHeight };
 		atlas.fonts.reserve(builds.size());
 		for (FontBuild& build : builds)
 		{
@@ -228,9 +284,9 @@ namespace orbis
 				glyph.codepoint = static_cast<std::uint32_t>(build.codepoints[i]);
 				glyph.uv = {
 					static_cast<float>(packedChar.x0) * invSize,
-					static_cast<float>(packedChar.y0) * invSize,
+					static_cast<float>(packedChar.y0) * invHeight,
 					static_cast<float>(packedChar.x1 - packedChar.x0) * invSize,
-					static_cast<float>(packedChar.y1 - packedChar.y0) * invSize
+					static_cast<float>(packedChar.y1 - packedChar.y0) * invHeight
 				};
 				glyph.offset = { packedChar.xoff * invScale, packedChar.yoff * invScale };
 				glyph.size = {
