@@ -182,6 +182,8 @@ namespace
 		{
 			ui.text("settings");
 			ui.label("renderer", "d3d11");
+			ui.inputInt("opacity", opacity, 0, 100);
+			ui.inputFloat("spacing", spacing, 0.0f, 16.0f, 0.5f, 1);
 			ui.combo("quality", quality, { "low", "medium", "high", "ultra" });
 			ui.toggle("allow negative values", allowNegative);
 		}

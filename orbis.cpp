@@ -476,6 +476,9 @@ namespace orbis
 			bool seen = false;
 			std::chrono::steady_clock::time_point blink;
 		} edit;
+		std::string numberBuffer;
+		std::string numberPreview;
+		double originalNumber = 0;
 		std::function<std::string()> readClipboard;
 		std::function<bool(std::string_view)> writeClipboard;
 		float frameDelta = 0;
@@ -1841,15 +1844,96 @@ namespace orbis
 		impl->writeClipboard = std::move(write);
 	}
 
+	struct Context::NumericInput
+	{
+		double value;
+		double minimum;
+		double maximum;
+		double step;
+		int precision;
+
+		void format(std::string& buffer) const
+		{
+			char digits[64];
+			const auto result = std::to_chars(digits, digits + sizeof(digits), value,
+				std::chars_format::fixed, std::max(0, precision));
+			buffer.assign(digits, result.ptr);
+		}
+
+		bool accept(std::string_view current, std::size_t start, std::size_t length, std::string_view input)
+		{
+			char digits[64];
+			if (input.size() > sizeof(digits) - (current.size() - length))
+				return false;
+			auto end = std::copy_n(current.begin(), start, digits);
+			end = std::copy(input.begin(), input.end(), end);
+			end = std::copy(current.begin() + start + length, current.end(), end);
+			bool decimal = false;
+			bool hasDigits = false;
+			for (auto it = digits; it != end; ++it)
+			{
+				if (*it >= '0' && *it <= '9')
+					hasDigits = true;
+				else if (*it == '.' && precision >= 0 && !decimal)
+					decimal = true;
+				else if (*it != '-' || it != digits || minimum >= 0)
+					return false;
+			}
+			if (!hasDigits)
+				return true;
+			double parsed = 0;
+			const auto result = std::from_chars(digits, end, parsed, std::chars_format::fixed);
+			if (result.ec != std::errc{} || result.ptr != end)
+				return false;
+			value = std::clamp(parsed, minimum, maximum);
+			return true;
+		}
+	};
+
+	bool Context::inputInt(std::string_view label, int& value, int minValue, int maxValue, int step)
+	{
+		if (minValue > maxValue)
+			std::swap(minValue, maxValue);
+		NumericInput number{ double(value), double(minValue), double(maxValue), std::abs(double(step)), -1 };
+		editField(label, impl->numberPreview, {}, &number);
+		const int result = static_cast<int>(number.value);
+		const bool changed = result != value;
+		value = result;
+		return changed;
+	}
+
+	bool Context::inputFloat(std::string_view label, float& value, float minValue, float maxValue,
+		float step, int precision)
+	{
+		if (minValue > maxValue)
+			std::swap(minValue, maxValue);
+		if (!std::isfinite(minValue) || !std::isfinite(maxValue) || !std::isfinite(step))
+			return false;
+		NumericInput number{ std::isfinite(value) ? value : std::clamp(0.0f, minValue, maxValue),
+			minValue, maxValue, std::abs(step), std::clamp(precision, 0, 9) };
+		editField(label, impl->numberPreview, {}, &number);
+		const float result = static_cast<float>(number.value);
+		const bool changed = result != value;
+		value = result;
+		return changed;
+	}
+
 	bool Context::inputText(std::string_view key, std::string& value, std::string_view placeholder)
+	{
+		return editField(key, value, placeholder, nullptr);
+	}
+
+	bool Context::editField(std::string_view key, std::string& buffer, std::string_view placeholder, NumericInput* number)
 	{
 		const auto& theme = impl->theme;
 		const auto& colors = theme.colors;
 		const auto& font = impl->font;
 		const float height = std::max(28.0f, font.lineHeight + theme.spacing.framePadding.y * 2);
 		const Vec2 origin = impl->cursorPosition;
-		const Rect field{ origin.x, origin.y, contentRegionAvail().x, height };
-		advanceCursor({ field.width, height });
+		const float available = contentRegionAvail().x;
+		const float width = number ? std::min(112.0f, available) : available;
+		const Rect field{ origin.x + available - width, origin.y, width, height };
+		advanceCursor({ available, height });
 		const Id fieldId = id(key);
 		const Rect clip = impl->currentClip();
 		const float pad = std::max(2.0f, theme.spacing.framePadding.x);
@@ -1862,7 +1946,11 @@ namespace orbis
 			return false;
 		}
 
+		if (number)
+			fieldText({ origin.x, origin.y, available - width - impl->itemSpacing.x, height }, key, colors.text);
+
 		auto& edit = impl->edit;
+		const bool wasFocused = focusedId() == fieldId && edit.owner == fieldId;
 		const bool hovered = hitTest(field) && (!activeId() || activeId() == fieldId);
 		const bool pressed = mouseButtonPressed(MouseButton::left);
 		const bool shift = (keyMods() & KeyMods::shift) != KeyMods::none;
@@ -1880,6 +1968,18 @@ namespace orbis
 		}
 		else if (pressed)
 			releaseKeyboardCapture(fieldId);
+
+		const bool editingNumber = number && focusedId() == fieldId;
+		std::string& value = editingNumber ? impl->numberBuffer : buffer;
+		if (number && (!editingNumber || !wasFocused))
+		{
+			number->format(value);
+			if (editingNumber)
+			{
+				impl->originalNumber = number->value;
+				edit = {};
+			}
+		}
 
 		bool changed = false;
 		float caretX = 0;
@@ -1976,6 +2076,8 @@ namespace orbis
 			{
 				const auto start = std::min(edit.caret, edit.anchor);
 				const auto length = std::max(edit.caret, edit.anchor) - start;
+				if (number && !number->accept(value, start, length, input))
+					return;
 				if (std::string_view(value).substr(start, length) != input)
 				{
 					value.replace(start, length, input);
@@ -2004,7 +2106,7 @@ namespace orbis
 					paste = impl->readClipboard();
 				const std::string_view input = ctrl ? std::string_view(paste) : textInput();
 				const auto control = [](unsigned char ch) { return ch < 32 || ch == 127; };
-				if (std::any_of(input.begin(), input.end(), control))
+				if (!number && std::any_of(input.begin(), input.end(), control))
 				{
 					if (!ctrl)
 						paste.assign(input);
@@ -2014,6 +2116,21 @@ namespace orbis
 				}
 				else if (!input.empty())
 					replace(input);
+			}
+
+			if (number)
+			{
+				const int direction = int(repeat(Key::up)) - int(repeat(Key::down));
+				if (keyPressed(Key::escape))
+					number->value = impl->originalNumber;
+				else if (direction)
+					number->value = std::clamp(number->value + direction * number->step,
+						number->minimum, number->maximum);
+				if (direction || keyPressed(Key::escape) || keyPressed(Key::enter) || keyPressed(Key::tab))
+				{
+					number->format(value);
+					edit.anchor = edit.caret = value.size();
+				}
 			}
 
 			if (changed || pressed || edit.caret != oldCaret)

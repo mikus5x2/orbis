@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <span>
 #include <string>
@@ -398,6 +399,10 @@ namespace orbis
 			return sidebar(key, selected, std::span<const std::uint32_t>(icons));
 		}
 		bool inputText(std::string_view key, std::string& value, std::string_view placeholder = {});
+		bool inputInt(std::string_view label, int& value, int minValue = std::numeric_limits<int>::lowest(),
+			int maxValue = (std::numeric_limits<int>::max)(), int step = 1);
+		bool inputFloat(std::string_view label, float& value, float minValue = std::numeric_limits<float>::lowest(),
+			float maxValue = (std::numeric_limits<float>::max)(), float step = 0.1f, int precision = 2);
 		void setClipboardCallbacks(std::function<std::string()> read, std::function<bool(std::string_view)> write);
 		void setIconFont(const Font& font, Texture texture);
 		Vec2 measureText(std::string_view text, const Font& font) const noexcept;
@@ -514,6 +519,8 @@ namespace orbis
 			bool clicked = false;
 		};
 
+		struct NumericInput;
+		bool editField(std::string_view key, std::string& buffer, std::string_view placeholder, NumericInput* number);
 		ButtonState buttonBehavior(Rect rect, std::string_view key);
 		template <typename T>
 		bool slider(std::string_view label, T& value, T minValue, T maxValue,
