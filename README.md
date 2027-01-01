@@ -1,5 +1,21 @@
 # Orbis 
 
+## Fixed-height lists
+
+Use `virtualList` in a vertical layout to skip building off-screen rows. The row height is in logical units and excludes vertical item spacing. The list preserves its full scroll extent and scopes each row's ID by index.
+
+```cpp
+ui.pushId("items");
+ui.virtualList(10000, 28.0f, [&](int row)
+{
+    if (ui.button({ 180.0f, 28.0f }, "select"))
+        selected = row;
+});
+ui.popId();
+```
+
+Give each row the same height and keep data updates outside the drawing callback. Orbis includes a small margin around the clip and visits all rows while a widget has mouse capture or keyboard focus so hidden controls can process releases. Use a regular loop for variable heights or when IDs must follow items across reordering.
+
 ## Widget animation state
 
 Use the widget's scoped ID to keep its animation values between frames.

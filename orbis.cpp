@@ -344,6 +344,14 @@ namespace orbis
 		}
 	}
 
+	struct Context::Typeface
+	{
+		Font font;
+		Texture texture{};
+		float top = 0;
+		float bottom = 0;
+	};
+
 	struct Context::Impl
 	{
 		DrawData data;
@@ -548,12 +556,6 @@ namespace orbis
 			contentRegion = state.contentRegion;
 			padding = state.padding;
 		}
-
-		struct Typeface
-		{
-			Font font;
-			Texture texture{};
-		};
 
 		Typeface body;
 		Typeface heading;
@@ -888,6 +890,18 @@ namespace orbis
 		{
 			return bounds.right() + margin > clip.x && bounds.x - margin < clip.right() &&
 				bounds.bottom() + margin > clip.y && bounds.y - margin < clip.bottom();
+		}
+
+		bool textVisible(const Typeface& face, float y, float height) const noexcept
+		{
+			const Rect clip = drawClip();
+			if (clip.width <= 0 || clip.height <= 0)
+				return false;
+			if (height != face.font.lineHeight)
+				return true;
+			const float baseline = (y + face.font.ascent) * scale;
+			return baseline + face.top * scale < clip.bottom() + 2 &&
+				baseline + face.bottom * scale > clip.y - 2;
 		}
 
 		void fadePopup(std::size_t firstVertex) noexcept
@@ -1425,6 +1439,12 @@ namespace orbis
 		auto& slot = impl->slot(role);
 		slot.font = font;
 		slot.texture = texture;
+		slot.top = slot.bottom = 0;
+		for (const Glyph& glyph : font.glyphs)
+		{
+			slot.top = std::min(slot.top, glyph.offset.y);
+			slot.bottom = std::max(slot.bottom, glyph.offset.y + glyph.size.y);
+		}
 		impl->refreshFont();
 	}
 
@@ -1725,36 +1745,37 @@ namespace orbis
 
 	void Context::text(std::string_view value, Color color)
 	{
-		layoutText(value, color, impl->activeFont->font, impl->activeFont->texture);
+		layoutText(value, color, *impl->activeFont);
 	}
 
-	void Context::layoutText(std::string_view value, Color color, const Font& font, Texture texture)
+	void Context::layoutText(std::string_view value, Color color, const Typeface& face)
 	{
-		if (value.empty() || font.glyphs.empty())
+		if (value.empty() || face.font.glyphs.empty())
 			return;
 
-		const Vec2 size = measureText(value, font);
+		const Vec2 size = measureText(value, face.font);
 		impl->alignCursorX(size.x);
-		text(impl->cursorPosition, value, font, texture, color);
+		if (impl->textVisible(face, impl->cursorPosition.y, size.y))
+			text(impl->cursorPosition, value, face.font, face.texture, color);
 		advanceCursor(size);
 	}
 
 	void Context::heading(std::string_view value)
 	{
 		const auto& face = impl->face(FontRole::heading);
-		layoutText(value, impl->theme.colors.accent, face.font, face.texture);
+		layoutText(value, impl->theme.colors.accent, face);
 	}
 
 	void Context::caption(std::string_view value)
 	{
 		const auto& face = impl->face(FontRole::caption);
-		layoutText(value, impl->theme.colors.textDisabled, face.font, face.texture);
+		layoutText(value, impl->theme.colors.textDisabled, face);
 	}
 
 	void Context::label(std::string_view caption)
 	{
 		const auto& face = impl->widgetFont(FontRole::caption);
-		layoutText(caption, impl->theme.colors.textDisabled, face.font, face.texture);
+		layoutText(caption, impl->theme.colors.textDisabled, face);
 	}
 
 	void Context::label(std::string_view caption, std::string_view value)
@@ -1776,9 +1797,11 @@ namespace orbis
 		const Vec2 size{ offset + valueSize.x, std::max(captionY + captionSize.y, valueY + valueSize.y) };
 		impl->alignCursorX(size.x);
 		const Vec2 position = impl->cursorPosition;
-		text({ position.x, position.y + captionY }, caption, face.font, face.texture, impl->theme.colors.textDisabled);
-		text({ position.x + offset, position.y + valueY }, value,
-			impl->activeFont->font, impl->activeFont->texture, impl->theme.colors.text);
+		if (impl->textVisible(face, position.y + captionY, captionSize.y))
+			text({ position.x, position.y + captionY }, caption, face.font, face.texture, impl->theme.colors.textDisabled);
+		if (impl->textVisible(*impl->activeFont, position.y + valueY, valueSize.y))
+			text({ position.x + offset, position.y + valueY }, value,
+				impl->activeFont->font, impl->activeFont->texture, impl->theme.colors.text);
 		advanceCursor(size);
 	}
 
@@ -2880,18 +2903,22 @@ namespace orbis
 		const Rect field = hexField ? *hexField : Rect{ origin.x + available - width, origin.y, width, height };
 		if (!hexField)
 			advanceCursor({ available, height });
-		const Id fieldId = id(key);
 		const Rect clip = impl->currentClip();
 		const float pad = std::max(2.0f, theme.spacing.framePadding.x);
 		const Rect inner{ field.x + pad, field.y + 1, field.width - pad * 2, height - 2 };
 		if (inner.width < 2 || clip.width <= 0 || clip.height <= 0 ||
 			!Impl::visible(impl->toPixels(field), clip))
 		{
-			releaseKeyboardCapture(fieldId);
-			releaseMouseCapture(fieldId);
+			if (impl->focusedId || impl->activeId)
+			{
+				const Id fieldId = id(key);
+				releaseKeyboardCapture(fieldId);
+				releaseMouseCapture(fieldId);
+			}
 			return false;
 		}
 
+		const Id fieldId = id(key);
 		if (number)
 			fieldText({ origin.x, origin.y, available - width - impl->theme.spacing.itemSpacing.x, height }, key, colors.text);
 
@@ -3355,6 +3382,21 @@ namespace orbis
 				layout.origin.y
 			};
 		}
+	}
+
+	Context::RowRange Context::visibleRows(int count, float height, float step) const noexcept
+	{
+		if (impl->activeId || impl->focusedId || step <= 0)
+			return { 0, count };
+		const Rect clip = impl->currentClip();
+		if (clip.width <= 0 || clip.height <= 0)
+			return { 0, 0 };
+		const float margin = std::max(2.0f / impl->scale, impl->theme.glow.radius);
+		const double y = impl->cursorPosition.y;
+		const double first = (clip.y / impl->scale - margin - y - height) / step;
+		const double end = (clip.bottom() / impl->scale + margin - y) / step;
+		return { static_cast<int>(std::clamp(std::floor(first) + 1, 0.0, double(count))),
+			static_cast<int>(std::clamp(std::ceil(end), 0.0, double(count))) };
 	}
 
 	void Context::beginVertical()

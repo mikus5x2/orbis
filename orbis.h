@@ -672,6 +672,27 @@ namespace orbis
 		Vec2 itemSpacing() const noexcept;
 		void setItemSpacing(Vec2 spacing) noexcept;
 		void advanceCursor(Vec2 itemSize) noexcept;
+		template<typename DrawRow>
+		void virtualList(int count, float rowHeight, DrawRow&& drawRow)
+		{
+			if (count <= 0 || !(rowHeight > 0))
+				return;
+			const Vec2 origin = cursorPosition();
+			const float step = rowHeight + itemSpacing().y;
+			const auto [first, end] = visibleRows(count, rowHeight, step);
+			for (int i = first; i < end; ++i)
+			{
+				setCursorPosition({ origin.x, origin.y + i * step });
+				pushId(i);
+				drawRow(i);
+				popId();
+			}
+			if (end < count || first == end)
+			{
+				setCursorPosition({ origin.x, origin.y + (count - 1) * step });
+				advanceCursor({ contentRegionAvail().x, rowHeight });
+			}
+		}
 		void beginVertical();
 		void endVertical();
 		void beginHorizontal();
@@ -772,6 +793,9 @@ namespace orbis
 	private:
 		friend class DrawList;
 		struct Impl;
+		struct Typeface;
+		struct RowRange { int first, end; };
+		RowRange visibleRows(int count, float height, float step) const noexcept;
 		std::unique_ptr<Impl> impl;
 		void beginDrawList(Layer layer) noexcept;
 		void endDrawList() noexcept;
@@ -814,7 +838,7 @@ namespace orbis
 		void drawIcon(Rect rect, const Glyph& glyph, Color color);
 		void fieldText(Rect bounds, std::string_view value, Color color);
 		void fieldText(Rect bounds, std::string_view value, Color color, const Font& font, Texture texture);
-		void layoutText(std::string_view value, Color color, const Font& font, Texture texture);
+		void layoutText(std::string_view value, Color color, const Typeface& face);
 		Color drawBoolean(Rect frame, bool value, bool isSwitch, ButtonState state);
 		bool pickerBody(std::string_view key, Color& color, float height, bool preview);
 		void editHex(Id stateId, Color& color, Rect hex);
