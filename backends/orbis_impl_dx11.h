@@ -9,7 +9,7 @@
 #endif
 
 #include <Windows.h>
-#include <d3d11.h>
+#include <d3d11_1.h>
 #include <wrl/client.h>
 #include "../orbis.h"
 
@@ -58,8 +58,13 @@ namespace orbis
 			Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target;
 			UINT width = 0;
 			UINT height = 0;
+			std::uintptr_t id = 0;
+			UINT nextFree = 0;
 		};
 
+		UINT freeTexture = 0;
+		Texture storeTexture(TextureSlot slot);
+		TextureSlot* findTexture(std::uintptr_t id) noexcept;
 		TextureSlot* renderTarget(Texture texture) noexcept;
 		bool allocateTarget(TextureSlot& slot, UINT width, UINT height);
 		bool createTargetPipeline();
@@ -98,6 +103,7 @@ namespace orbis
 
 		Microsoft::WRL::ComPtr<ID3D11Device> device;
 		Microsoft::WRL::ComPtr<ID3D11DeviceContext> deviceContext;
+		Microsoft::WRL::ComPtr<ID3D11DeviceContext1> context1;
 		Microsoft::WRL::ComPtr<ID3D11VertexShader> vertexShader;
 		Microsoft::WRL::ComPtr<ID3D11PixelShader> pixelShader;
 		Microsoft::WRL::ComPtr<ID3D11PixelShader> targetShader;
