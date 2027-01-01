@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <span>
@@ -396,6 +397,8 @@ namespace orbis
 		{
 			return sidebar(key, selected, std::span<const std::uint32_t>(icons));
 		}
+		bool inputText(std::string_view key, std::string& value, std::string_view placeholder = {});
+		void setClipboardCallbacks(std::function<std::string()> read, std::function<bool(std::string_view)> write);
 		void setIconFont(const Font& font, Texture texture);
 		Vec2 measureText(std::string_view text, const Font& font) const noexcept;
 		void setAtlas(Texture texture, Vec2 whiteUv);

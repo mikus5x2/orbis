@@ -203,9 +203,14 @@ namespace orbis
 		: context(&context)
 		, hwnd(window)
 	{
+		context.setClipboardCallbacks([this] { return clipboardText(); },
+			[this](std::string_view text) { return setClipboardText(text); });
 	}
 
-	Win32Backend::~Win32Backend() = default;
+	Win32Backend::~Win32Backend()
+	{
+		context->setClipboardCallbacks({}, {});
+	}
 
 	std::string Win32Backend::clipboardText() const
 	{

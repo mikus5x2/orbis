@@ -124,6 +124,7 @@ namespace
 
 	void showDemoWindow(orbis::Context& ui)
 	{
+		static std::string profile;
 		static int page = 0;
 		static int tab = 0;
 		static int clicks = 0;
@@ -146,6 +147,7 @@ namespace
 			ui.tabs("sections", tab, { "overview", "counter" });
 			if (tab == 0)
 			{
+				ui.inputText("profile", profile, "profile name");
 				ui.checkbox("show counter", showCounter);
 				ui.toggle("allow negative values", allowNegative);
 				ui.sliderInt("opacity", opacity, 0, 100, "%");

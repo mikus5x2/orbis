@@ -467,6 +467,18 @@ namespace orbis
 		Id activeId = 0;
 		int pressedNavigationItem = -1;
 		Id focusedId = 0;
+		struct TextEdit
+		{
+			Id owner = 0;
+			std::size_t caret = 0;
+			std::size_t anchor = 0;
+			std::size_t first = 0;
+			bool seen = false;
+			std::chrono::steady_clock::time_point blink;
+		} edit;
+		std::function<std::string()> readClipboard;
+		std::function<bool(std::string_view)> writeClipboard;
+		float frameDelta = 0;
 		bool activeIdSeen = false;
 		std::vector<Id> idStack;
 		std::array<LayerState, kLayerCount> layers;
@@ -649,6 +661,10 @@ namespace orbis
 		const float delta = impl->hasFrameTime
 			? std::chrono::duration<float>(now - impl->lastFrameTime).count()
 			: 0.0f;
+		impl->frameDelta = delta;
+		if (impl->edit.owner && impl->edit.owner == impl->focusedId && !impl->edit.seen)
+			impl->focusedId = 0;
+		impl->edit.seen = false;
 		impl->lastFrameTime = now;
 		impl->hasFrameTime = true;
 		for (std::size_t i = 0; i < kKeyStateCount; ++i)
@@ -1817,6 +1833,240 @@ namespace orbis
 				drawIcon(item, *glyph, active || hovered == i ? colors.text : colors.textDisabled);
 		}
 		return before != selected;
+	}
+
+	void Context::setClipboardCallbacks(std::function<std::string()> read, std::function<bool(std::string_view)> write)
+	{
+		impl->readClipboard = std::move(read);
+		impl->writeClipboard = std::move(write);
+	}
+
+	bool Context::inputText(std::string_view key, std::string& value, std::string_view placeholder)
+	{
+		const auto& theme = impl->theme;
+		const auto& colors = theme.colors;
+		const auto& font = impl->font;
+		const float height = std::max(28.0f, font.lineHeight + theme.spacing.framePadding.y * 2);
+		const Vec2 origin = impl->cursorPosition;
+		const Rect field{ origin.x, origin.y, contentRegionAvail().x, height };
+		advanceCursor({ field.width, height });
+		const Id fieldId = id(key);
+		const Rect clip = impl->currentClip();
+		const float pad = std::max(2.0f, theme.spacing.framePadding.x);
+		const Rect inner{ field.x + pad, field.y + 1, field.width - pad * 2, height - 2 };
+		if (inner.width < 2 || clip.width <= 0 || clip.height <= 0 ||
+			!Impl::visible(impl->toPixels(field), clip))
+		{
+			releaseKeyboardCapture(fieldId);
+			releaseMouseCapture(fieldId);
+			return false;
+		}
+
+		auto& edit = impl->edit;
+		const bool hovered = hitTest(field) && (!activeId() || activeId() == fieldId);
+		const bool pressed = mouseButtonPressed(MouseButton::left);
+		const bool shift = (keyMods() & KeyMods::shift) != KeyMods::none;
+		const bool ctrl = (keyMods() & (KeyMods::ctrl | KeyMods::alt)) == KeyMods::ctrl;
+		if (hovered)
+		{
+			setHoveredId(fieldId);
+			setWantCaptureMouse(true);
+			setMouseCursor(Cursor::text);
+			if (pressed)
+			{
+				captureKeyboard(fieldId);
+				captureMouse(fieldId);
+			}
+		}
+		else if (pressed)
+			releaseKeyboardCapture(fieldId);
+
+		bool changed = false;
+		float caretX = 0;
+		float anchorX = 0;
+		GlyphLookup lookup{ font };
+		auto advance = [&](std::string_view source, std::size_t& pos)
+		{
+			const Glyph* glyph = lookup(decodeUtf8(source, pos));
+			return glyph ? glyph->advance : 0.0f;
+		};
+		if (focusedId() == fieldId)
+		{
+			if (edit.owner != fieldId)
+			{
+				edit = {};
+				edit.owner = fieldId;
+				edit.caret = edit.anchor = value.size();
+				edit.blink = impl->lastFrameTime;
+			}
+			edit.seen = true;
+			setWantCaptureKeyboard(true);
+			auto boundary = [&](std::size_t pos)
+			{
+				pos = std::min(pos, value.size());
+				while (pos && pos < value.size() && (value[pos] & 0xC0) == 0x80)
+					--pos;
+				return pos;
+			};
+			edit.caret = boundary(edit.caret);
+			edit.anchor = boundary(edit.anchor);
+			edit.first = boundary(edit.first);
+			const auto oldCaret = edit.caret;
+			if (activeId() == fieldId)
+			{
+				impl->activeIdSeen = true;
+				setWantCaptureMouse(true);
+				setMouseCursor(Cursor::text);
+				float x = inner.x;
+				edit.caret = edit.first;
+				if (mousePosition().x < x && edit.first)
+					edit.caret = boundary(edit.first - 1);
+				else
+				{
+					while (edit.caret < value.size() && x <= inner.right())
+					{
+						auto next = edit.caret;
+						const float width = advance(value, next);
+						if (mousePosition().x < x + width * 0.5f)
+							break;
+						x += width;
+						edit.caret = next;
+					}
+				}
+				if (pressed && !shift)
+					edit.anchor = edit.caret;
+				if (mouseButtonReleased(MouseButton::left) || !mouseButtonDown(MouseButton::left))
+					releaseMouseCapture(fieldId);
+			}
+			auto repeat = [&](Key k)
+			{
+				const float held = keyDownDuration(k) - 0.4f;
+				return keyPressed(k) || (held >= 0 && std::floor(held * 25) >
+					std::floor((held - impl->frameDelta) * 25));
+			};
+			auto move = [&](std::size_t pos)
+			{
+				edit.caret = pos;
+				if (!shift)
+					edit.anchor = pos;
+			};
+			auto previous = [&] { return edit.caret ? boundary(edit.caret - 1) : 0; };
+			auto next = [&]
+			{
+				auto pos = edit.caret;
+				if (pos < value.size())
+					decodeUtf8(value, pos);
+				return pos;
+			};
+			if (ctrl && keyPressed(Key::a))
+			{
+				edit.anchor = 0;
+				edit.caret = value.size();
+			}
+			else if (keyPressed(Key::home))
+				move(0);
+			else if (keyPressed(Key::end))
+				move(value.size());
+			else if (repeat(Key::left))
+				move(!shift && edit.anchor != edit.caret ? std::min(edit.anchor, edit.caret) : previous());
+			else if (repeat(Key::right))
+				move(!shift && edit.anchor != edit.caret ? std::max(edit.anchor, edit.caret) : next());
+
+			auto replace = [&](std::string_view input)
+			{
+				const auto start = std::min(edit.caret, edit.anchor);
+				const auto length = std::max(edit.caret, edit.anchor) - start;
+				if (std::string_view(value).substr(start, length) != input)
+				{
+					value.replace(start, length, input);
+					changed = true;
+				}
+				edit.caret = edit.anchor = start + input.size();
+			};
+			if (ctrl && (keyPressed(Key::c) || keyPressed(Key::x)))
+			{
+				const auto start = std::min(edit.caret, edit.anchor);
+				const auto length = std::max(edit.caret, edit.anchor) - start;
+				if (length && impl->writeClipboard && impl->writeClipboard(std::string_view(value).substr(start, length))
+					&& keyPressed(Key::x))
+					replace({});
+			}
+			else if (repeat(Key::backspace) || repeat(Key::deleteKey))
+			{
+				if (edit.anchor == edit.caret)
+					edit.anchor = repeat(Key::backspace) ? previous() : next();
+				replace({});
+			}
+			else if ((ctrl && keyPressed(Key::v) && impl->readClipboard) || (!ctrl && !textInput().empty()))
+			{
+				std::string paste;
+				if (ctrl)
+					paste = impl->readClipboard();
+				const std::string_view input = ctrl ? std::string_view(paste) : textInput();
+				const auto control = [](unsigned char ch) { return ch < 32 || ch == 127; };
+				if (std::any_of(input.begin(), input.end(), control))
+				{
+					if (!ctrl)
+						paste.assign(input);
+					std::erase_if(paste, control);
+					if (!paste.empty())
+						replace(paste);
+				}
+				else if (!input.empty())
+					replace(input);
+			}
+
+			if (changed || pressed || edit.caret != oldCaret)
+				edit.blink = impl->lastFrameTime;
+			edit.first = std::min(boundary(edit.first), edit.caret);
+			auto start = edit.caret;
+			while (start > 0 && (start > edit.first || edit.caret == value.size()))
+			{
+				const auto prev = boundary(start - 1);
+				auto pos = prev;
+				const float width = advance(value, pos);
+				if (caretX + width > inner.width - 2)
+					break;
+				caretX += width;
+				start = prev;
+			}
+			edit.first = start;
+			if (keyPressed(Key::enter) || keyPressed(Key::escape) || keyPressed(Key::tab))
+			{
+				releaseKeyboardCapture(fieldId);
+				releaseMouseCapture(fieldId);
+			}
+		}
+
+		const bool focused = focusedId() == fieldId;
+		const float rounding = std::min(4.0f, theme.rounding.frame);
+		fillRect(field, focused ? colors.accent : colors.border, rounding);
+		fillRect({ field.x + 1, field.y + 1, field.width - 2, height - 2 },
+			hovered && !focused ? colors.buttonHovered : colors.button, std::max(0.0f, rounding - 1));
+		const Vec2 pos{ inner.x, field.y + (height - font.lineHeight) * 0.5f };
+		const auto source = value.empty() ? placeholder : std::string_view(value);
+		const std::size_t first = focused ? edit.first : 0;
+		std::size_t end = first;
+		float visibleWidth = 0;
+		while (end < source.size() && visibleWidth < inner.width)
+		{
+			visibleWidth += advance(source, end);
+			if (focused && end <= edit.anchor)
+				anchorX = visibleWidth;
+		}
+		pushClipRect(inner);
+		if (focused && edit.anchor != edit.caret)
+		{
+			Color selection = colors.accent;
+			selection.a *= 0.5f;
+			fillRect({ pos.x + std::min(anchorX, caretX), pos.y, std::abs(caretX - anchorX), font.lineHeight }, selection);
+		}
+		text(pos, source.substr(first, end - first), font, impl->texture,
+			value.empty() ? colors.textDisabled : colors.text);
+		if (focused && std::chrono::duration_cast<std::chrono::milliseconds>(impl->lastFrameTime - edit.blink).count() % 1000 < 550)
+			fillRect({ pos.x + caretX, pos.y, 1, font.lineHeight }, colors.text);
+		popClipRect();
+		return changed;
 	}
 
 	Vec2 Context::measureText(std::string_view text, const Font& font) const noexcept
