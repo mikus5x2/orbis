@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -370,6 +372,30 @@ namespace orbis
 			std::string_view suffix = {});
 		bool sliderFloat(std::string_view label, float& value, float minValue, float maxValue,
 			std::string_view suffix = {}, int precision = 2);
+		bool combo(std::string_view label, int& selected, std::span<const std::string_view> items,
+			float width = 112.0f);
+		bool dropdown(std::string_view key, int& selected, std::span<const std::string_view> items,
+			float width = 112.0f);
+		bool combo(std::string_view label, int& selected, std::initializer_list<std::string_view> items,
+			float width = 112.0f)
+		{
+			return combo(label, selected, std::span<const std::string_view>(items), width);
+		}
+		bool dropdown(std::string_view key, int& selected, std::initializer_list<std::string_view> items,
+			float width = 112.0f)
+		{
+			return dropdown(key, selected, std::span<const std::string_view>(items), width);
+		}
+		bool tabs(std::string_view key, int& selected, std::span<const std::string_view> labels);
+		bool sidebar(std::string_view key, int& selected, std::span<const std::uint32_t> icons);
+		bool tabs(std::string_view key, int& selected, std::initializer_list<std::string_view> labels)
+		{
+			return tabs(key, selected, std::span<const std::string_view>(labels));
+		}
+		bool sidebar(std::string_view key, int& selected, std::initializer_list<std::uint32_t> icons)
+		{
+			return sidebar(key, selected, std::span<const std::uint32_t>(icons));
+		}
 		void setIconFont(const Font& font, Texture texture);
 		Vec2 measureText(std::string_view text, const Font& font) const noexcept;
 		void setAtlas(Texture texture, Vec2 whiteUv);
@@ -489,6 +515,12 @@ namespace orbis
 		template <typename T>
 		bool slider(std::string_view label, T& value, T minValue, T maxValue,
 			std::string_view suffix, int precision);
+		bool beginPopup(Id popupId, Vec2 size, Vec2 padding);
+		bool choiceField(std::string_view key, int& selected, std::span<const std::string_view> items,
+			float width, bool showLabel);
+		int navigationBehavior(std::string_view key, int& selected, Rect first, float step, int count, bool vertical);
+		void drawIcon(Rect rect, const Glyph& glyph, Color color);
+		void fieldText(Rect bounds, std::string_view value, Color color);
 		bool booleanControl(std::string_view label, bool& value, bool isSwitch);
 		bool buttonFrame(Rect rect, std::string_view key, const Theme& theme, bool& clicked);
 		bool textButton(Rect rect, std::string_view label, const Font& font, Texture texture,

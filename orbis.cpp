@@ -298,6 +298,8 @@ namespace orbis
 			Vec2 openPosition;
 			Rect rect;
 			bool submitted = false;
+			int firstItem = 0;
+			int highlighted = 0;
 		};
 
 		struct PopupFrame
@@ -463,6 +465,7 @@ namespace orbis
 		bool wantCaptureKeyboard = false;
 		Id hoveredId = 0;
 		Id activeId = 0;
+		int pressedNavigationItem = -1;
 		Id focusedId = 0;
 		bool activeIdSeen = false;
 		std::vector<Id> idStack;
@@ -1356,17 +1359,23 @@ namespace orbis
 		if (!buttonFrame(rect, key, impl->theme, clicked))
 			return clicked;
 
-		const float fit = std::min({ 1.0f, size.x / glyph->size.x, size.y / glyph->size.y });
-		const Vec2 extent = glyph->size * fit;
-		const Vec2 offset = (size - extent) * 0.5f - glyph->inkCenterOffset * fit;
+		drawIcon(rect, *glyph, impl->theme.colors.text);
+		return clicked;
+	}
+
+	void Context::drawIcon(Rect rect, const Glyph& glyph, Color color)
+	{
+		const Vec2 size{ rect.width, rect.height };
+		const float fit = std::min({ 1.0f, size.x / glyph.size.x, size.y / glyph.size.y });
+		const Vec2 extent = glyph.size * fit;
+		const Vec2 offset = (size - extent) * 0.5f - glyph.inkCenterOffset * fit;
 		const Rect quad = impl->toPixels(Rect{
 			rect.x + offset.x, rect.y + offset.y,
 			extent.x, extent.y });
 		impl->submit([&](DrawData& data)
 		{
-			detail::addTexturedQuad(data, quad, glyph->uv, impl->theme.colors.text.packed());
+			detail::addTexturedQuad(data, quad, glyph.uv, color.packed());
 		}, impl->iconTexture.id);
-		return clicked;
 	}
 
 	bool Context::iconButton(std::string_view key, std::uint32_t icon)
@@ -1547,6 +1556,267 @@ namespace orbis
 		std::string_view suffix, int precision)
 	{
 		return slider(label, value, minValue, maxValue, suffix, precision);
+	}
+
+	bool Context::combo(std::string_view label, int& selected, std::span<const std::string_view> items, float width)
+	{
+		return choiceField(label, selected, items, width, true);
+	}
+
+	bool Context::dropdown(std::string_view key, int& selected, std::span<const std::string_view> items, float width)
+	{
+		return choiceField(key, selected, items, width, false);
+	}
+
+	void Context::fieldText(Rect bounds, std::string_view value, Color color)
+	{
+		if (bounds.width <= 0.0f || value.empty())
+			return;
+		value = value.substr(0, value.find('\n'));
+		const bool clipped = measureText(value).x > bounds.width;
+		if (clipped)
+			pushClipRect(bounds);
+		text({ bounds.x, bounds.y + (bounds.height - impl->font.lineHeight) * 0.5f },
+			value, impl->font, impl->texture, color);
+		if (clipped)
+			popClipRect();
+	}
+
+	bool Context::choiceField(std::string_view key, int& selected, std::span<const std::string_view> items,
+		float width, bool showLabel)
+	{
+		const auto& theme = impl->theme;
+		const auto& colors = theme.colors;
+		const float height = std::max(26.0f, impl->font.lineHeight + theme.spacing.framePadding.y * 2.0f);
+		const float available = contentRegionAvail().x;
+		width = width > 0 ? std::min(width, available) : available;
+		const float rowWidth = showLabel ? available : width;
+		impl->alignCursorX(rowWidth);
+		const Vec2 origin = impl->cursorPosition;
+		const Rect field{ origin.x + rowWidth - width, origin.y, width, height };
+		advanceCursor({ rowWidth, height });
+		const Rect clip = impl->currentClip();
+		const bool visible = clip.width > 0 && clip.height > 0 &&
+			Impl::visible(impl->toPixels({ origin.x, origin.y, rowWidth, height }), clip);
+		if (!visible && !impl->activeId)
+			return false;
+
+		const int count = static_cast<int>(items.size());
+		const bool valid = selected >= 0 && selected < count;
+		const bool enabled = count > 0 && width >= 24.0f;
+		const auto state = buttonBehavior(enabled ? field : Rect{}, key);
+		if (!visible)
+			return false;
+		if (showLabel)
+			fieldText({ origin.x, origin.y, rowWidth - width - impl->itemSpacing.x, height }, key, colors.text);
+		if (width < 24.0f)
+			return false;
+
+		const Id popupId = id(key);
+		if (state.clicked)
+			openPopup(popupId);
+		auto popup = std::find_if(impl->popups.begin(), impl->popups.end(),
+			[popupId](const auto& entry) { return entry.id == popupId; });
+		const bool open = enabled && state.visible && popup != impl->popups.end();
+		const float rounding = std::min(4.0f, theme.rounding.frame);
+		fillRect(field, open ? colors.accent : colors.border, rounding);
+		fillRect({ field.x + 1, field.y + 1, width - 2, height - 2 },
+			state.hovered || state.held ? colors.buttonHovered : colors.button, std::max(0.0f, rounding - 1));
+		fieldText({ field.x + 9, field.y, width - 31, height },
+			valid ? items[selected] : std::string_view("-"), valid ? colors.text : colors.textDisabled);
+
+		const float x = field.right() - 13.0f;
+		const float y = field.y + height * 0.5f;
+		const float dy = open ? -2.0f : 2.0f;
+		impl->submitShape([&](DrawData& data)
+		{
+			const auto base = static_cast<Index>(data.vertices.size());
+			const auto color = colors.textDisabled.packed();
+			for (Vec2 point : { Vec2{ x - 2 * dy, y - dy }, Vec2{ x + 2 * dy, y - dy }, Vec2{ x, y + dy } })
+				data.vertices.push_back({ impl->toPixels(point), impl->whiteUv, color });
+			data.indices.insert(data.indices.end(), { base, base + 1, base + 2 });
+		});
+		if (!open)
+			return false;
+
+		const float displayHeight = impl->displaySize.y / impl->scale;
+		const float below = displayHeight - field.bottom() - 4;
+		const float above = field.y - 4;
+		const int capacity = std::max(1, static_cast<int>((std::max(above, below) - 8) / height));
+		const int rows = std::min({ count, 8, capacity });
+		const float menuHeight = rows * height + 8;
+		const bool flip = below < menuHeight && above > below;
+		popup->openPosition = { field.x, flip ? field.y - menuHeight - 4 : field.bottom() + 4 };
+		if (!beginPopup(popupId, { width, menuHeight }, { 4, 4 }))
+			return false;
+
+		int& first = popup->firstItem;
+		int& focus = popup->highlighted;
+		if (state.clicked)
+			focus = valid ? selected : 0;
+		focus = std::clamp(focus, 0, count - 1);
+		const bool top = popup == impl->popups.end() - 1;
+		const int direction = top ? int(keyPressed(Key::down)) - int(keyPressed(Key::up)) : 0;
+		if (top)
+			setWantCaptureKeyboard(true);
+		if (direction || state.clicked)
+		{
+			focus = std::clamp(focus + direction, 0, count - 1);
+			first = std::clamp(first, focus - rows + 1, focus);
+		}
+		if (!impl->activeId && hitTest(popup->rect) && mouseWheel() != 0 && !impl->wheelConsumed)
+		{
+			first += mouseWheel() > 0 ? -1 : 1;
+			impl->wheelConsumed = true;
+		}
+		first = std::clamp(first, 0, count - rows);
+		focus = std::clamp(focus, first, first + rows - 1);
+		const Rect content = contentRegion();
+		const bool overItems = hitTest(content) && direction == 0;
+		int choice = top && keyPressed(Key::enter) ? focus : -1;
+		for (int i = first; i < first + rows; ++i)
+		{
+			const Rect item{ content.x, content.y + (i - first) * height, content.width, height };
+			pushId(i);
+			const auto option = buttonBehavior(item, {});
+			popId();
+			if (option.hovered || option.held || (!overItems && i == focus))
+				fillRect(item, option.held ? colors.buttonActive : colors.buttonHovered, rounding);
+			fieldText({ item.x + 5, item.y, item.width - 10, height }, items[i],
+				i == selected ? colors.accent : colors.text);
+			if (option.clicked)
+				choice = i;
+		}
+		const bool changed = choice >= 0 && choice != selected;
+		if (choice >= 0)
+		{
+			selected = choice;
+			closeCurrentPopup();
+		}
+		endPopup();
+		return changed;
+	}
+
+	int Context::navigationBehavior(std::string_view key, int& selected, Rect first, float step, int count, bool vertical)
+	{
+		const float distance = vertical ? mousePosition().y - first.y : mousePosition().x - first.x;
+		int index = impl->pressedNavigationItem;
+		if (!impl->activeId)
+		{
+			if (step <= 0 || distance < 0 || distance >= step * count)
+				return -1;
+			index = static_cast<int>(distance / step);
+		}
+		if (index < 0 || index >= count)
+			return -1;
+
+		if (vertical)
+			first.y += index * step;
+		else
+			first.x += index * step;
+		pushId(key);
+		pushId(index);
+		const auto state = buttonBehavior(first, {});
+		popId();
+		popId();
+		if (state.held)
+			impl->pressedNavigationItem = index;
+		if (state.clicked)
+			selected = index;
+		return state.hovered || state.held ? index : -1;
+	}
+
+	bool Context::tabs(std::string_view key, int& selected, std::span<const std::string_view> labels)
+	{
+		if (labels.empty())
+			return false;
+
+		const auto& theme = impl->theme;
+		const Vec2 origin = impl->cursorPosition;
+		const float width = contentRegionAvail().x;
+		const float height = std::max(32.0f, impl->font.lineHeight + theme.spacing.framePadding.y * 2);
+		const float step = width / static_cast<float>(labels.size());
+		advanceCursor({ width, height });
+		const Rect row{ origin.x, origin.y, width, height };
+		const Rect clip = impl->currentClip();
+		const bool visible = width > 0 && clip.width > 0 && clip.height > 0 && Impl::visible(impl->toPixels(row), clip);
+		if (!visible && !impl->activeId)
+			return false;
+
+		const int before = selected;
+		const int hovered = navigationBehavior(key, selected, { origin.x, origin.y, step, height },
+			step, static_cast<int>(labels.size()), false);
+		if (!visible)
+			return false;
+		const auto& colors = theme.colors;
+		fillRect({ origin.x, row.bottom() - 1, width, 1 }, colors.border);
+		for (int i = 0; i < static_cast<int>(labels.size()); ++i)
+		{
+			const Rect cell{ origin.x + i * step, origin.y, step, height };
+			const bool active = selected == i;
+			if (hovered == i)
+				fillRect({ cell.x, cell.y, step, height - 2 }, colors.buttonHovered, theme.rounding.frame);
+			if (active)
+				fillRect({ cell.x, cell.bottom() - 2, step, 2 }, colors.accent);
+			const auto title = labels[i].substr(0, labels[i].find('\n'));
+			const float labelWidth = measureText(title).x;
+			const bool overflow = labelWidth > step;
+			if (overflow)
+				pushClipRect(cell);
+			text({ cell.x + std::max(0.0f, (step - labelWidth) * 0.5f),
+				cell.y + (height - impl->font.lineHeight) * 0.5f }, title, impl->font,
+				impl->texture, active || hovered == i ? colors.text : colors.textDisabled);
+			if (overflow)
+				popClipRect();
+		}
+		return before != selected;
+	}
+
+	bool Context::sidebar(std::string_view key, int& selected, std::span<const std::uint32_t> icons)
+	{
+		if (icons.empty())
+			return false;
+
+		constexpr float width = 56.0f;
+		constexpr float divider = 1.0f;
+		constexpr float side = 38.0f;
+		constexpr float step = 44.0f;
+		const int count = static_cast<int>(icons.size());
+		const Vec2 origin = impl->cursorPosition;
+		const float height = std::max(contentRegionAvail().y, count * step + 12.0f);
+		advanceCursor({ width, height });
+		const Rect rail{ origin.x, origin.y, width, height };
+		const Rect clip = impl->currentClip();
+		const bool visible = clip.width > 0 && clip.height > 0 && Impl::visible(impl->toPixels(rail), clip);
+		if (!visible && !impl->activeId)
+			return false;
+
+		const auto itemRect = [&](int i)
+		{
+			return Rect{ origin.x + (width - divider - side) * 0.5f, origin.y + 9 + i * step, side, side };
+		};
+		const int first = std::clamp(static_cast<int>((clip.y / impl->scale - origin.y - 9) / step), 0, count);
+		const int end = std::clamp(static_cast<int>((clip.bottom() / impl->scale - origin.y) / step) + 1, first, count);
+		const int before = selected;
+		const int hovered = navigationBehavior(key, selected, itemRect(0), step, count, true);
+		if (!visible)
+			return false;
+
+		const auto& colors = impl->theme.colors;
+		fillRect(rail, colors.background);
+		fillRect({ rail.right() - divider, rail.y, divider, height }, colors.border);
+		for (int i = first; i < end; ++i)
+		{
+			const Rect item = itemRect(i);
+			const bool active = selected == i;
+			if (active || hovered == i)
+				fillCircle({ item.x + side * 0.5f, item.y + side * 0.5f }, side * 0.5f,
+					active ? colors.accent : colors.buttonHovered);
+			const Glyph* glyph = findGlyph(impl->iconFont, icons[i]);
+			if (impl->iconTexture.id && glyph && glyph->size.x > 0 && glyph->size.y > 0)
+				drawIcon(item, *glyph, active || hovered == i ? colors.text : colors.textDisabled);
+		}
+		return before != selected;
 	}
 
 	Vec2 Context::measureText(std::string_view text, const Font& font) const noexcept
@@ -2040,6 +2310,11 @@ namespace orbis
 
 	bool Context::beginPopup(Id popupId, Vec2 size)
 	{
+		return beginPopup(popupId, size, impl->theme.spacing.windowPadding);
+	}
+
+	bool Context::beginPopup(Id popupId, Vec2 size, Vec2 padding)
+	{
 		if (size.x <= 0.0f || size.y <= 0.0f)
 			return false;
 
@@ -2078,10 +2353,10 @@ namespace orbis
 		strokeRect(rect, theme.colors.border, 1.0f, theme.rounding.popup);
 
 		const Rect content{
-			rect.x + theme.spacing.windowPadding.x,
-			rect.y + theme.spacing.windowPadding.y,
-			std::max(0.0f, rect.width - theme.spacing.windowPadding.x * 2.0f),
-			std::max(0.0f, rect.height - theme.spacing.windowPadding.y * 2.0f)
+			rect.x + padding.x,
+			rect.y + padding.y,
+			std::max(0.0f, rect.width - padding.x * 2.0f),
+			std::max(0.0f, rect.height - padding.y * 2.0f)
 		};
 		const Vec2 contentOrigin{ content.x, content.y };
 		impl->contentRegion = content;

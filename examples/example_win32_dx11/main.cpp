@@ -124,40 +124,70 @@ namespace
 
 	void showDemoWindow(orbis::Context& ui)
 	{
+		static int page = 0;
+		static int tab = 0;
 		static int clicks = 0;
+		static int quality = 2;
 		static int opacity = 50;
 		static float spacing = 6.0f;
 		static bool showCounter = true;
 		static bool allowNegative = false;
 
-		if (!ui.beginWindow("orbis demo", { 60.0f, 60.0f, 360.0f, 360.0f }))
+		if (!ui.beginWindow("orbis demo", { 60.0f, 60.0f, 440.0f, 340.0f }))
 			return;
 
-		ui.label("renderer", "d3d11");
-
-		ui.checkbox("show counter", showCounter);
-		if (ui.toggle("allow negative values", allowNegative) && !allowNegative && clicks < 0)
-			clicks = 0;
-
-		ui.sliderInt("opacity", opacity, 0, 100, "%");
-		ui.sliderFloat("spacing", spacing, 0.0f, 16.0f, " px", 1);
-
 		ui.beginHorizontal();
-		if (ui.iconButton("decrement", lucide::kMinus) && (allowNegative || clicks > 0))
-			--clicks;
-		if (ui.iconButton("increment", lucide::kPlus))
-			++clicks;
-		if (ui.iconButton("reset", lucide::kRotateCcw))
-			clicks = 0;
-		ui.endHorizontal();
-
-		if (showCounter)
+		ui.sidebar("pages", page, { lucide::kHouse, lucide::kPalette, lucide::kSettings });
+		ui.pushPadding({ 12.0f, 12.0f });
+		ui.pushId(page);
+		if (page == 0)
 		{
-			char label[32]{};
-			std::snprintf(label, sizeof(label), "%d", clicks);
-			ui.label("counter", label);
-		}
+			ui.text("home");
+			ui.tabs("sections", tab, { "overview", "counter" });
+			if (tab == 0)
+			{
+				ui.checkbox("show counter", showCounter);
+				ui.toggle("allow negative values", allowNegative);
+				ui.sliderInt("opacity", opacity, 0, 100, "%");
+				ui.combo("quality", quality, { "low", "medium", "high", "ultra" });
+			}
+			else
+			{
+				ui.beginHorizontal();
+				if (ui.iconButton("decrement", lucide::kMinus) && (allowNegative || clicks > 0))
+					--clicks;
+				if (ui.iconButton("increment", lucide::kPlus))
+					++clicks;
+				if (ui.iconButton("reset", lucide::kRotateCcw))
+					clicks = 0;
+				ui.endHorizontal();
 
+				if (showCounter)
+				{
+					char label[32]{};
+					std::snprintf(label, sizeof(label), "%d", clicks);
+					ui.label("counter", label);
+				}
+			}
+		}
+		else if (page == 1)
+		{
+			ui.text("appearance");
+			ui.sliderInt("opacity", opacity, 0, 100, "%");
+			ui.sliderFloat("spacing", spacing, 0.0f, 16.0f, " px", 1);
+		}
+		else
+		{
+			ui.text("settings");
+			ui.label("renderer", "d3d11");
+			ui.combo("quality", quality, { "low", "medium", "high", "ultra" });
+			ui.toggle("allow negative values", allowNegative);
+		}
+		if (!allowNegative && clicks < 0)
+			clicks = 0;
+		ui.popId();
+		ui.popPadding();
+		ui.endHorizontal();
 		ui.endWindow();
 	}
 }
@@ -208,7 +238,8 @@ int main()
 			.buttonActive = orbis::Color::hex(0x4A4A4A),
 			.accent = orbis::Color::hex(0x7B8FCB)
 		},
-		.rounding = { .frame = 6.0f }
+		.rounding = { .frame = 6.0f },
+		.spacing = { .windowPadding = { 1.0f, 1.0f } }
 	};
 	ui.setTheme(theme);
 
