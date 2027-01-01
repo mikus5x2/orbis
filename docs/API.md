@@ -80,6 +80,7 @@ The Win32 backend reads the client size in physical pixels and sets the DPI scal
 - `setFontAtlas` registers the white pixel, shadow, glow and rounded corner data. `setFont` selects the body font. Use `setFont(FontRole::heading, font, texture)` or `FontRole::caption` for additional roles. `pushFont(role)` and `popFont()` switch temporarily.
 - For icons, add another source with the desired codepoints, call `setIconFont(atlas.fonts[1], texture)` and pass those codepoints to widgets. The optional [Lucide constants](../examples/example_win32_dx11/lucide.h) match the bundled font.
 - `loadImage(path)` returns an `Image`. Upload it with `createTexture(image)`, check for a nonzero ID and draw with `ui.image(rect, texture)`. Treat texture IDs as opaque. Call `destroyTexture` after the final submission using a texture.
+- `loadImage(path, maxSide)` limits the longest side in physical pixels, preserves proportions and averages coverage using the source alpha. Zero keeps the original size. Smaller images are never enlarged. For small icons, load at the displayed pixel size on startup and when DPI changes, then reuse the texture each frame.
 
 ## Widgets
 
@@ -133,6 +134,7 @@ if (ui.beginPopup("options panel", { 180, 90 }))
 ## Layout
 
 - `beginWindow(title, rect)` takes an initial position and size. Orbis remembers subsequent moves and resizes. `isWindowFocused()` reports focus.
+- `beginTitlelessWindow(key, rect, dragSize)` uses the full window for content. Reserve the top-left `dragSize` area for dragging. Call `endWindow()` when it returns true.
 - Only call the matching end function when `beginWindow`, `beginChild`, `beginColumns` or `beginPopup` returns true. Use `nextColumn()` to advance.
 - Always pair `beginSection`, `beginSettingRow`, `beginGroup`, `beginHorizontal`, `beginVertical` and `beginOverlay` with their end functions. Use `sameLine()`, `spacing()` and `dummy(size)` for small adjustments.
 - `pushPadding` / `popPadding` and `pushAlignment` / `popAlignment` scope layout changes. `Align` supports `left`, `center` and `right`.

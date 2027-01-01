@@ -271,6 +271,7 @@ namespace orbis
 	};
 
 	Image loadImage(const char* path);
+	Image loadImage(const char* path, std::uint32_t maxSide);
 	FontAtlas loadFontAtlas(const std::vector<FontSource>& sources, float scale = 1.0f);
 	void appendUtf8(std::string& output, std::uint32_t codepoint);
 
@@ -705,6 +706,7 @@ namespace orbis
 		void spacing() noexcept;
 		void dummy(Vec2 size) noexcept;
 		bool beginWindow(std::string_view title, Rect rect);
+		bool beginTitlelessWindow(std::string_view key, Rect rect, Vec2 dragSize);
 		void endWindow();
 		bool isWindowFocused() const noexcept;
 		bool keyBind(std::string_view label, KeyBinding& binding);
@@ -793,6 +795,7 @@ namespace orbis
 
 	private:
 		friend class DrawList;
+		bool beginWindowImpl(std::string_view title, Rect rect, const Vec2* dragSize);
 		struct Impl;
 		struct Typeface;
 		struct RowRange { int first, end; };

@@ -3679,6 +3679,16 @@ namespace orbis
 
 	bool Context::beginWindow(std::string_view title, Rect initialRect)
 	{
+		return beginWindowImpl(title, initialRect, nullptr);
+	}
+
+	bool Context::beginTitlelessWindow(std::string_view key, Rect rect, Vec2 dragSize)
+	{
+		return beginWindowImpl(key, rect, &dragSize);
+	}
+
+	bool Context::beginWindowImpl(std::string_view title, Rect initialRect, const Vec2* dragSize)
+	{
 		if (impl->activeFont->font.glyphs.empty())
 			return false;
 
@@ -3693,7 +3703,9 @@ namespace orbis
 		const auto& titleFace = impl->widgetFont(FontRole::heading);
 		const Font& font = titleFace.font;
 		const Theme& theme = impl->theme;
-		const float titleBarHeight = font.lineHeight + theme.spacing.framePadding.y * 2.0f;
+		const float titleBarHeight = dragSize ? 0.0f : font.lineHeight + theme.spacing.framePadding.y * 2.0f;
+		const float dragWidth = dragSize ? std::clamp(dragSize->x, 0.0f, rect.width) : rect.width;
+		const float dragHeight = dragSize ? std::clamp(dragSize->y, 0.0f, rect.height) : titleBarHeight;
 		const float minWidth = 120.0f;
 		const float minHeight = titleBarHeight + theme.spacing.windowPadding.y * 2.0f + 30.0f;
 		const Id dragId = hashBytes(windowId, &kWindowDragTag, sizeof(kWindowDragTag));
@@ -3715,10 +3727,10 @@ namespace orbis
 				impl->activeIdSeen = true;
 				rect.x = mouse.x - impl->windowDragOffset.x;
 				rect.y = mouse.y - impl->windowDragOffset.y;
-				const float minX = 32.0f - rect.width;
+				const float minX = std::min(32.0f, dragWidth) - dragWidth;
 				const float maxX = display.x - 32.0f;
 				rect.x = maxX >= minX ? std::clamp(rect.x, minX, maxX) : minX;
-				const float maxY = display.y - titleBarHeight;
+				const float maxY = display.y - dragHeight;
 				rect.y = maxY >= 0.0f ? std::clamp(rect.y, 0.0f, maxY) : 0.0f;
 			}
 		}
@@ -3737,7 +3749,7 @@ namespace orbis
 		}
 
 		const Impl::Surface windowSurface{ Impl::SurfaceKind::window, windowId };
-		const Rect titleBar{ rect.x, rect.y, rect.width, titleBarHeight };
+		const Rect dragArea{ rect.x, rect.y, dragWidth, dragHeight };
 		const Rect gripRect{ rect.right() - 12.0f, rect.bottom() - 12.0f, 12.0f, 12.0f };
 		const bool gripHovered = impl->hitTestSurface(gripRect, windowSurface);
 		if (impl->activeId == resizeId || gripHovered)
@@ -3745,7 +3757,7 @@ namespace orbis
 
 		if (impl->activeId == 0 && mouseButtonPressed(MouseButton::left) && impl->pressedWindow == windowId)
 		{
-			if (impl->hitTestSurface(titleBar, windowSurface))
+			if (impl->hitTestSurface(dragArea, windowSurface))
 			{
 				captureMouse(dragId);
 				impl->windowDragOffset = mouse - Vec2{ rect.x, rect.y };
@@ -3770,12 +3782,12 @@ namespace orbis
 
 		shadow(rect, theme.colors.windowShadow, theme.shadows.window, { 0, theme.shadows.window * 0.25f });
 		fillRect(rect, theme.colors.window, theme.rounding.window);
-		fillRect({ rect.x, rect.y, rect.width, titleBarHeight }, theme.colors.child);
+		if (!dragSize)
+			fillRect(dragArea, theme.colors.child);
 		strokeRect(rect, theme.colors.border, 1.0f, theme.rounding.window);
-		text({
-			rect.x + theme.spacing.framePadding.x,
-			rect.y + theme.spacing.framePadding.y
-		}, title, font, titleFace.texture, theme.colors.text);
+		if (!dragSize)
+			text({ rect.x + theme.spacing.framePadding.x, rect.y + theme.spacing.framePadding.y },
+				title, font, titleFace.texture, theme.colors.text);
 		const float gripX = rect.right() - 12.0f;
 		const float gripY = rect.bottom() - 12.0f;
 		line({ gripX + 4.0f, gripY + 10.0f }, { gripX + 10.0f, gripY + 4.0f },
