@@ -2834,6 +2834,86 @@ namespace orbis
 		}
 	}
 
+	void Context::separator(std::string_view label)
+	{
+		const auto& colors = impl->theme.colors;
+		const Vec2 origin = impl->cursorPosition;
+		const float thickness = 1.0f / impl->scale;
+		if (label.empty() && !impl->layoutStack.empty() &&
+			impl->layoutStack.back().direction == Impl::LayoutDirection::horizontal)
+		{
+			const float height = std::max({ thickness, impl->font.lineHeight, impl->layoutStack.back().lineHeight });
+			fillRect({ origin.x, origin.y, thickness, height }, colors.border);
+			advanceCursor({ thickness, height });
+			return;
+		}
+
+		const float width = contentRegionAvail().x;
+		const float height = label.empty() ? thickness : std::max(thickness, impl->font.lineHeight);
+		advanceCursor({ width, height });
+		float offset = 0;
+		if (!label.empty())
+		{
+			const Rect bounds{ origin.x, origin.y, width, height };
+			if (!Impl::visible(impl->toPixels(bounds), impl->currentClip()))
+				return;
+			const float textWidth = measureText(label).x;
+			if (textWidth > width)
+				pushClipRect(bounds);
+			text(origin, label, impl->font, impl->texture, colors.textDisabled);
+			if (textWidth > width)
+				popClipRect();
+			offset = textWidth + impl->itemSpacing.x;
+		}
+		if (width > offset)
+			fillRect({ origin.x + offset, origin.y + (height - thickness) * 0.5f, width - offset, thickness }, colors.border);
+	}
+
+	void Context::progressBar(float fraction, Vec2 size)
+	{
+		progressBar({}, fraction, size);
+	}
+
+	void Context::progressBar(std::string_view label, float fraction, Vec2 size)
+	{
+		const float available = contentRegionAvail().x;
+		const float width = size.x > 0 ? std::min(size.x, available) : available;
+		const float height = size.y > 0 ? size.y : 6.0f;
+		const float header = label.empty() ? 0.0f : impl->font.lineHeight + impl->itemSpacing.y;
+		impl->alignCursorX(width);
+		const Vec2 origin = impl->cursorPosition;
+		const Rect bounds{ origin.x, origin.y, width, header + height };
+		advanceCursor({ width, bounds.height });
+		const Rect clip = impl->currentClip();
+		if (width <= 0 || clip.width <= 0 || clip.height <= 0 || !Impl::visible(impl->toPixels(bounds), clip))
+			return;
+
+		const float ratio = std::isnan(fraction) ? 0.0f : std::clamp(fraction, 0.0f, 1.0f);
+		const auto& colors = impl->theme.colors;
+		if (!label.empty())
+		{
+			char buffer[4];
+			auto end = std::to_chars(buffer, buffer + 3, std::lround(ratio * 100)).ptr;
+			*end++ = '%';
+			const std::string_view percent(buffer, end - buffer);
+			const float valueWidth = std::min(width, measureText(percent).x);
+			const float labelWidth = width - valueWidth - impl->itemSpacing.x;
+			fieldText({ origin.x, origin.y, labelWidth, impl->font.lineHeight }, label, colors.text);
+			fieldText({ bounds.right() - valueWidth, origin.y, valueWidth, impl->font.lineHeight },
+				percent, colors.textDisabled);
+		}
+
+		const Rect track{ origin.x, origin.y + header, width, height };
+		const float rounding = std::min(width, height) * 0.5f;
+		if (ratio < 1)
+			fillRect(track, colors.border, rounding);
+		if (ratio > 0)
+		{
+			const float filled = width * ratio;
+			fillRect({ track.x, track.y, filled, height }, colors.accent, std::min(rounding, filled * 0.5f));
+		}
+	}
+
 	void Context::spacing() noexcept
 	{
 		advanceCursor({});
@@ -3164,7 +3244,7 @@ namespace orbis
 			if (entry({ title.x, title.y + pitch * 4, title.width, height }, "reset mode", colors.text, icons.reset))
 			{
 				binding.mode = BindMode::toggle;
-				binding.enabled = binding.holdValue = true;
+				binding.enabled = true;
 				popup->recording = false;
 			}
 		}
@@ -3213,20 +3293,14 @@ namespace orbis
 			fieldText({ x + (segment - measureText(text).x) * 0.5f, mode.y, segment, height },
 				text, selected ? colors.accent : colors.textDisabled);
 		}
-		auto option = [&](int index, std::string_view text, bool& value)
-		{
-			const Rect area{ left, content.y + pitch * index, available, height };
-			const auto interaction = buttonBehavior(area, text);
-			if (interaction.clicked)
-				value = !value;
-			caption({ area.x, area.y, area.width - 42, height }, text, colors.text, index == 2 ? icons.power : 0);
-			drawBoolean({ area.right() - 34, area.y + height * 0.5f - 9, 32, 18 }, value, true, interaction);
-		};
-		option(2, "enabled", binding.enabled);
-		if (binding.mode == BindMode::hold)
-			option(3, "held value", binding.holdValue);
-		else
-			fieldText({ left + 6, content.y + pitch * 3, available - 10, height }, "switch on each press", colors.textDisabled);
+		const Rect enabled{ left, content.y + pitch * 2, available, height };
+		const auto interaction = buttonBehavior(enabled, "enabled");
+		if (interaction.clicked)
+			binding.enabled = !binding.enabled;
+		caption({ left, enabled.y, available - 42, height }, "enabled", colors.text, icons.power);
+		drawBoolean({ enabled.right() - 34, enabled.y + height * 0.5f - 9, 32, 18 }, binding.enabled, true, interaction);
+		fieldText({ left + 6, content.y + pitch * 3, available - 10, height },
+			binding.mode == BindMode::hold ? "on while held" : "switch on each press", colors.textDisabled);
 		fillRect({ left, content.y + pitch * 4 - 3, available, 1 }, colors.border);
 		if (entry({ left, content.y + pitch * 4, available, height }, "delete binding", danger, icons.remove))
 		{

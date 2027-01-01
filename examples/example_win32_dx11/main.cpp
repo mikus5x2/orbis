@@ -133,12 +133,14 @@ namespace
 		static float spacing = 6.0f;
 		static bool showCounter = true;
 		static orbis::KeyBinding counterKey;
+		const bool holdMode = counterKey.enabled && counterKey.key != orbis::Key::none &&
+			counterKey.mode == orbis::BindMode::hold;
 		const bool shortcut = ui.bindingActive(counterKey);
 		if (shortcut && counterKey.mode == orbis::BindMode::toggle)
 			showCounter = !showCounter;
 		static bool allowNegative = false;
 
-		if (!ui.beginWindow("orbis demo", { 60.0f, 60.0f, 440.0f, 360.0f }))
+		if (!ui.beginWindow("orbis d3d11", { 60.0f, 60.0f, 440.0f, 360.0f }))
 			return;
 
 		ui.beginHorizontal();
@@ -157,13 +159,23 @@ namespace
 				ui.endSection();
 
 				ui.beginSection("preferences", lucide::kSettings);
-				ui.checkbox("show counter", showCounter);
-				ui.tooltip("show counter", "display the current value on the counter tab. right-click for more options.", lucide::kSearch);
-				switch (ui.contextMenu("counter actions", { "open counter", "reset counter", "toggle visibility" }))
+				if (holdMode)
 				{
-				case 0: tab = 1; break;
-				case 1: clicks = 0; break;
-				case 2: showCounter = !showCounter; break;
+					ui.beginSettingRow("show counter", 112.0f, 24.0f);
+					ui.label(shortcut ? "on" : "off");
+					ui.endSettingRow();
+					ui.tooltip("show counter", "hold the shortcut assigned on the counter tab to show the counter.", lucide::kSearch);
+				}
+				else
+				{
+					ui.checkbox("show counter", showCounter);
+					ui.tooltip("show counter", "display the current value on the counter tab. right-click for more options.", lucide::kSearch);
+					switch (ui.contextMenu("counter actions", { "open counter", "reset counter", "toggle visibility" }))
+					{
+					case 0: tab = 1; break;
+					case 1: clicks = 0; break;
+					case 2: showCounter = !showCounter; break;
+					}
 				}
 				ui.toggle("allow negative values", allowNegative);
 				ui.sliderInt("opacity", opacity, 0, 100, "%");
@@ -182,17 +194,20 @@ namespace
 					--clicks;
 				if (ui.iconButton("increment", lucide::kPlus))
 					++clicks;
+				ui.separator();
 				if (ui.iconButton("reset", lucide::kRotateCcw))
 					clicks = 0;
 				ui.endHorizontal();
 
+				ui.separator();
 				ui.keyBind("show counter", counterKey);
 				ui.tooltip("counter shortcut", "click to record a key or right-click for binding settings.", lucide::kSearch);
-				if (shortcut && counterKey.mode == orbis::BindMode::hold ? counterKey.holdValue : showCounter)
+				if (holdMode ? shortcut : showCounter)
 				{
 					char label[32]{};
 					std::snprintf(label, sizeof(label), "%d", clicks);
 					ui.label("counter", label);
+					ui.progressBar("goal: 10 clicks", clicks / 10.0f);
 				}
 				ui.endSection();
 			}
@@ -229,6 +244,7 @@ namespace
 			ui.beginSettingRow("renderer", 112.0f, 16.0f);
 			ui.label("d3d11");
 			ui.endSettingRow();
+			ui.separator("display");
 			ui.inputInt("opacity", opacity, 0, 100);
 			ui.inputFloat("spacing", spacing, 0.0f, 16.0f, 0.5f, 1);
 			ui.combo("quality", quality, { "low", "medium", "high", "ultra" });

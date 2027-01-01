@@ -168,7 +168,6 @@ namespace orbis
 		KeyMods mods = KeyMods::none;
 		BindMode mode = BindMode::toggle;
 		bool enabled = true;
-		bool holdValue = true;
 
 		bool operator==(const KeyBinding&) const noexcept = default;
 	};
@@ -468,6 +467,9 @@ namespace orbis
 		void beginHorizontal();
 		void endHorizontal();
 		void sameLine(float spacing = -1.0f) noexcept;
+		void separator(std::string_view label = {});
+		void progressBar(float fraction, Vec2 size = {});
+		void progressBar(std::string_view label, float fraction, Vec2 size = {});
 		void spacing() noexcept;
 		void dummy(Vec2 size) noexcept;
 		bool beginWindow(std::string_view title, Rect rect);
