@@ -199,6 +199,19 @@ namespace orbis::detail
 			return static_cast<int>(std::clamp(count, static_cast<float>(kMinArcSegments), static_cast<float>(kMaxArcSegments)));
 		}
 
+		constexpr auto roundedFillIndices = []
+		{
+			std::array<Index, kMaxPathPoints * 9> result{};
+			for (Index i = 0; i < kMaxPathPoints; ++i)
+			{
+				const Index a = 1 + i * 2;
+				const Index b = a + 2;
+				const Index face[]{ 0, a, b, a, a + 1, b, b, a + 1, b + 1 };
+				std::copy_n(face, 9, result.data() + i * 9);
+			}
+			return result;
+		}();
+
 		template <typename ColorAt>
 		void addRoundedRectFillImpl(DrawData& data, Rect rect, float rounding, Vec2 whiteUv, ColorAt colorAt)
 		{
@@ -213,7 +226,9 @@ namespace orbis::detail
 			const int count = 4 * stride;
 			const Vec2 center{ rect.x + rect.width * 0.5f, rect.y + rect.height * 0.5f };
 			const auto base = static_cast<std::uint32_t>(data.vertices.size());
-			addVertex(data, center, whiteUv, colorAt(center));
+			data.vertices.resize(data.vertices.size() + 1 + count * 2);
+			Vertex* vertex = data.vertices.data() + base;
+			*vertex++ = { center, whiteUv, colorAt(center) };
 
 			for (int corner = 0; corner < 4; ++corner)
 			{
@@ -222,18 +237,19 @@ namespace orbis::detail
 					const Vec2 direction = table[corner * stride + i];
 					const Vec2 point = contour.point(corner, direction);
 					const auto color = colorAt(point);
-					addVertex(data, point, whiteUv, color);
-					addVertex(data, fringe.point(corner, direction), whiteUv, color & 0x00FFFFFFu);
+					*vertex++ = { point, whiteUv, color };
+					*vertex++ = { fringe.point(corner, direction), whiteUv, color & 0x00FFFFFFu };
 				}
 			}
 
-			Index* output = appendIndices(data, count * 9);
-			for (int i = 0; i < count; ++i)
-			{
-				const auto a = base + 1 + static_cast<std::uint32_t>(i) * 2;
-				const auto b = i + 1 == count ? base + 1 : a + 2;
-				writeIndices(output, { base, a, b, a, a + 1, b, b, a + 1, b + 1 });
-			}
+			const int size = count * 9;
+			Index* output = appendIndices(data, size);
+			for (int i = 0; i < size - 9; ++i)
+				output[i] = roundedFillIndices[i] + base;
+			output += size - 9;
+			const Index last = base + count * 2 - 1;
+			const Index first = base + 1;
+			writeIndices(output, { base, last, first, last, last + 1, first, first, last + 1, first + 1 });
 		}
 
 		template <typename ColorAt>
@@ -288,11 +304,6 @@ namespace orbis::detail
 		}
 	}
 
-	void addQuad(DrawData& data, Rect rect, std::uint32_t color, Vec2 whiteUv)
-	{
-		addQuad(data, rect, color, color, color, color, whiteUv);
-	}
-
 	void addQuad(DrawData& data, Rect rect, const Gradient& gradient, Vec2 whiteUv)
 	{
 		const PackedGradient packed = packGradient(gradient);
@@ -309,35 +320,54 @@ namespace orbis::detail
 		addQuad(data, quad, topLeft, topRight, bottomRight, bottomLeft, whiteUv);
 	}
 
-	void addShadow(DrawData& data, Rect rect, Rect uv, std::uint32_t color, float radius, Vec2 offset)
+	static void addGrid(DrawData& data, float left, float top, float right, float bottom,
+		float insetX, float insetY, Rect uv, std::uint32_t color, bool center)
 	{
-		const float left = rect.x + offset.x;
-		const float top = rect.y + offset.y;
-		const float right = left + rect.width;
-		const float bottom = top + rect.height;
-		const float insetX = std::min(radius, rect.width * 0.5f);
-		const float insetY = std::min(radius, rect.height * 0.5f);
-		const float x[]{ left - radius, left + insetX, right - insetX, right + radius };
-		const float y[]{ top - radius, top + insetY, bottom - insetY, bottom + radius };
-		const float u[]{ uv.x, uv.right(), uv.right(), uv.x };
-		const float v[]{ uv.y, uv.bottom(), uv.bottom(), uv.y };
 		const Index base = static_cast<Index>(data.vertices.size());
-		for (int row = 0; row < 4; ++row)
-			for (int col = 0; col < 4; ++col)
-				addVertex(data, { x[col], y[row] }, { u[col], v[row] }, color);
+		data.vertices.resize(data.vertices.size() + 16);
+		auto* out = data.vertices.data() + base;
+		const auto row = [&](float y, float v)
+		{
+			*out++ = { { left, y }, { uv.x, v }, color };
+			*out++ = { { left + insetX, y }, { uv.right(), v }, color };
+			*out++ = { { right - insetX, y }, { uv.right(), v }, color };
+			*out++ = { { right, y }, { uv.x, v }, color };
+		};
+		row(top, uv.y);
+		row(top + insetY, uv.bottom());
+		row(bottom - insetY, uv.bottom());
+		row(bottom, uv.y);
 
-		constexpr Index grid[]{
+		static constexpr Index grid[]{
 			0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6,
 			4, 5, 9, 4, 9, 8, 6, 7, 11, 6, 11, 10,
 			8, 9, 13, 8, 13, 12, 9, 10, 14, 9, 14, 13, 10, 11, 15, 10, 15, 14,
 			5, 6, 10, 5, 10, 9
 		};
-		const bool exposed = std::abs(offset.x) > insetX || std::abs(offset.y) > insetY;
-		const std::size_t count = exposed ? 54 : 48;
+		const std::size_t count = center ? 54 : 48;
 		const auto start = data.indices.size();
 		data.indices.resize(start + count);
 		for (std::size_t i = 0; i < count; ++i)
 			data.indices[start + i] = base + grid[i];
+	}
+
+	void addCornerGrid(DrawData& data, Rect rect, Rect atlas, std::uint32_t color, int radius)
+	{
+		const float inset = radius + 0.5f;
+		const int column = cornerColumn(radius);
+		const Rect uv{ atlas.x + column * atlas.width, atlas.y, inset * atlas.width, inset * atlas.height };
+		addGrid(data, rect.x, rect.y, rect.right(), rect.bottom(), inset, inset, uv, color, true);
+	}
+
+	void addShadow(DrawData& data, Rect rect, Rect uv, std::uint32_t color, float radius, Vec2 offset)
+	{
+		const float left = rect.x + offset.x;
+		const float top = rect.y + offset.y;
+		const float insetX = std::min(radius, rect.width * 0.5f);
+		const float insetY = std::min(radius, rect.height * 0.5f);
+		const bool exposed = std::abs(offset.x) > insetX || std::abs(offset.y) > insetY;
+		addGrid(data, left - radius, top - radius, left + rect.width + radius, top + rect.height + radius,
+			insetX + radius, insetY + radius, uv, color, exposed);
 	}
 
 	void addGlow(DrawData& data, Rect rect, Rect uv, std::uint32_t color, float radius)
@@ -532,27 +562,4 @@ namespace orbis::detail
 		}
 	}
 
-	void addCommand(std::vector<DrawCommand>& commands, std::uint32_t offset, Rect clip,
-		std::uint32_t indexCount, std::uintptr_t textureId, int z)
-	{
-		if (indexCount == 0)
-			return;
-
-		if (!commands.empty())
-		{
-			auto& last = commands.back();
-			if (!last.backdrop && last.z == z &&
-				last.textureId == textureId &&
-				last.clipRect.x == clip.x && last.clipRect.y == clip.y &&
-				last.clipRect.width == clip.width && last.clipRect.height == clip.height &&
-				last.indexOffset + last.indexCount == offset)
-			{
-				last.indexCount += indexCount;
-				return;
-			}
-		}
-
-		commands.push_back({ .indexOffset = offset, .indexCount = indexCount,
-								  .clipRect = clip, .textureId = textureId, .z = z });
-	}
 }

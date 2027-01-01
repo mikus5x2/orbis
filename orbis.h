@@ -260,6 +260,7 @@ namespace orbis
 		Vec2 whiteUv;
 		Rect shadowUv;
 		Rect glowUv;
+		Rect cornerUv;
 	};
 
 	struct FontSource

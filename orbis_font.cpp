@@ -1,8 +1,9 @@
-#include "orbis.h"
+#include "orbis_draw.h"
 
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <numbers>
 
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "third_party/stb/stb_truetype.h"
@@ -47,6 +48,36 @@ namespace orbis
 		constexpr int kMinAtlasSize = 256;
 		constexpr int kMaxAtlasSize = 4096;
 
+		void bakeCorners(unsigned char* pixels, int stride)
+		{
+			for (int radius = 1; radius <= detail::maxBakedRadius; ++radius)
+			{
+				auto* tile = pixels + detail::cornerColumn(radius);
+				const int segments = std::max(3, radius / 2 + 1);
+				const float step = std::numbers::pi_v<float> * 0.5f / segments;
+				const float scale = 1.0f / std::cos(step * 0.5f);
+				Vec2 normals[detail::maxBakedRadius / 2 + 1];
+				for (int i = 0; i < segments; ++i)
+				{
+					const float angle = (i + 0.5f) * step;
+					normals[i] = { std::cos(angle), std::sin(angle) };
+				}
+				for (int y = 0; y <= radius; ++y)
+				{
+					for (int x = 0; x <= radius; ++x)
+					{
+						const float dx = std::max(0.0f, radius - x - 0.5f);
+						const float dy = std::max(0.0f, radius - y - 0.5f);
+						float distance = 0;
+						for (int i = 0; i < segments; ++i)
+							distance = std::max(distance, dx * normals[i].x + dy * normals[i].y);
+						const float alpha = std::clamp(radius + 0.5f - distance * scale, 0.0f, 1.0f);
+						tile[y * stride + x] = static_cast<unsigned char>(alpha * 255 + 0.5f);
+					}
+				}
+			}
+		}
+
 		void bakeShadow(unsigned char* pixels, int stride)
 		{
 			float ramp[kShadowSize];
@@ -77,7 +108,7 @@ namespace orbis
 				}
 		}
 
-		Vec2 inkCenterOffset(const stbtt_packedchar& glyph, const unsigned char* bitmap, int stride, float scale)
+		Vec2 inkCenterOffset(const stbtt_packedchar& glyph, const unsigned char* bitmap, int stride, float scale, Vec2& size)
 		{
 			int left = glyph.x1;
 			int top = glyph.y1;
@@ -100,6 +131,11 @@ namespace orbis
 				bottom = y + 1;
 			}
 
+			if (left >= right)
+			{
+				size = {};
+				return {};
+			}
 			const float halfPixel = 0.5f / (scale * kOversample);
 			return {
 				(left + right - glyph.x0 - glyph.x1) * halfPixel,
@@ -204,7 +240,8 @@ namespace orbis
 		int atlasSize = 0;
 		stbrp_rect tile{};
 		tile.w = kShadowSize + kGlowSize + 3 * kPadding;
-		tile.h = std::max(kShadowSize, kGlowSize) + 2 * kPadding;
+		static_assert(detail::cornerColumn(detail::maxBakedRadius + 1) <= kShadowSize + kGlowSize + kPadding);
+		tile.h = std::max(kShadowSize, kGlowSize) + 3 * kPadding + detail::maxBakedRadius + 1;
 		for (int candidate = kMinAtlasSize; candidate <= kMaxAtlasSize; candidate *= 2)
 		{
 			bitmap.assign(static_cast<std::size_t>(candidate) * candidate, 0);
@@ -255,6 +292,8 @@ namespace orbis
 		bakeShadow(bitmap.data() + shadowY * atlasSize + shadowX, atlasSize);
 		const int glowX = shadowX + kShadowSize + kPadding;
 		bakeGlow(bitmap.data() + shadowY * atlasSize + glowX, atlasSize);
+		const int cornerY = shadowY + std::max(kShadowSize, kGlowSize) + kPadding;
+		bakeCorners(bitmap.data() + cornerY * atlasSize + shadowX, atlasSize);
 		const std::size_t whiteStart = static_cast<std::size_t>(atlasHeight - kReservedRows) * atlasSize;
 		FontAtlas atlas;
 		atlas.image.width = static_cast<std::uint32_t>(atlasSize);
@@ -267,6 +306,7 @@ namespace orbis
 		const float invHeight = 1.0f / static_cast<float>(atlasHeight);
 		const float invScale = 1.0f / scale;
 		atlas.whiteUv = { invSize, static_cast<float>(atlasHeight - 1) * invHeight };
+		atlas.cornerUv = { shadowX * invSize, cornerY * invHeight, invSize, invHeight };
 		atlas.shadowUv = { (shadowX + 0.5f) * invSize, (shadowY + 0.5f) * invHeight,
 			(kShadowSize - 1) * invSize, (kShadowSize - 1) * invHeight };
 		atlas.glowUv = { (glowX + 0.5f) * invSize, (shadowY + 0.5f) * invHeight,
@@ -294,7 +334,7 @@ namespace orbis
 					(packedChar.yoff2 - packedChar.yoff) * invScale
 				};
 				glyph.advance = packedChar.xadvance * invScale;
-				glyph.inkCenterOffset = inkCenterOffset(packedChar, bitmap.data(), atlasSize, scale);
+				glyph.inkCenterOffset = inkCenterOffset(packedChar, bitmap.data(), atlasSize, scale, glyph.size);
 				font.glyphs.push_back(glyph);
 			}
 			std::sort(font.glyphs.begin(), font.glyphs.end(),

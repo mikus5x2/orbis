@@ -14,6 +14,9 @@
 #include <unordered_map>
 #include <utility>
 #include <variant>
+#if defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 namespace orbis
 {
@@ -191,6 +194,30 @@ namespace orbis
 				return lookupOther(codepoint);
 			}
 		};
+
+		bool pixelAligned(Rect rect) noexcept
+		{
+#if defined(_M_X64) || defined(__SSE2__)
+			const __m128 values = _mm_setr_ps(rect.x, rect.y, rect.width, rect.height);
+			return _mm_movemask_ps(_mm_cmpeq_ps(values, _mm_cvtepi32_ps(_mm_cvttps_epi32(values)))) == 15;
+#else
+			return rect.x == std::trunc(rect.x) && rect.y == std::trunc(rect.y) &&
+				rect.width == std::trunc(rect.width) && rect.height == std::trunc(rect.height);
+#endif
+		}
+
+		std::uint32_t packColor(Color color) noexcept
+		{
+#if defined(_M_X64) || defined(__SSE2__)
+			const __m128 rgba = _mm_setr_ps(color.r, color.g, color.b, color.a);
+			const __m128 clamped = _mm_min_ps(_mm_max_ps(rgba, _mm_setzero_ps()), _mm_set1_ps(1.0f));
+			const __m128i channels = _mm_cvttps_epi32(_mm_add_ps(_mm_mul_ps(clamped, _mm_set1_ps(255)), _mm_set1_ps(0.5f)));
+			const __m128i words = _mm_packs_epi32(channels, channels);
+			return _mm_cvtsi128_si32(_mm_packus_epi16(words, words));
+#else
+			return color.packed();
+#endif
+		}
 
 		Rect snapRect(Rect rect) noexcept
 		{
@@ -385,6 +412,7 @@ namespace orbis
 		float scale = 1.0f;
 		std::uintptr_t atlasTextureId = 0;
 		Vec2 whiteUv{ 0.5f, 0.5f };
+		Rect cornerUv{};
 		Rect shadowUv{};
 		Rect glowUv{};
 		enum class LayoutDirection : std::uint8_t
@@ -944,10 +972,9 @@ namespace orbis
 		}
 
 		template <typename Emit>
-		void submit(Emit&& emit, std::uintptr_t textureId)
+		void submit(Emit&& emit, std::uintptr_t textureId, Rect clip)
 		{
 			const Layer targetLayer = drawListActive ? drawListLayer : activeLayer();
-			const Rect clip = drawClip();
 			if (clip.width <= 0.0f || clip.height <= 0.0f)
 				return;
 
@@ -961,6 +988,12 @@ namespace orbis
 			if (count != 0)
 				detail::addCommand(layer.commands, static_cast<std::uint32_t>(before), clip, count,
 					textureId, drawListActive ? 0 : currentZ());
+		}
+
+		template <typename Emit>
+		void submit(Emit&& emit, std::uintptr_t textureId)
+		{
+			submit(emit, textureId, drawClip());
 		}
 
 		template <typename Emit>
@@ -1248,16 +1281,23 @@ namespace orbis
 			return;
 
 		const Rect scaledRect = impl->toPixels(rect);
-		if (!Impl::visible(scaledRect, impl->drawClip()))
+		const Rect clip = impl->drawClip();
+		if (!Impl::visible(scaledRect, clip))
 			return;
 		const float scaledRounding = rounding * impl->scale;
-		impl->submitShape([&](DrawData& data)
+		impl->submit([&](DrawData& data)
 		{
+			const bool aligned = pixelAligned(scaledRect);
+			const auto packed = packColor(color);
 			if (scaledRounding <= 0.0f)
-				detail::addQuad(data, snapRect(scaledRect), color.packed(), impl->whiteUv);
+				detail::addQuad(data, aligned ? scaledRect : snapRect(scaledRect), packed, impl->whiteUv);
+			else if (aligned && impl->cornerUv.width > 0 && scaledRounding <= detail::maxBakedRadius
+				&& scaledRounding == static_cast<int>(scaledRounding)
+				&& std::min(scaledRect.width, scaledRect.height) >= scaledRounding * 2 + 1)
+				detail::addCornerGrid(data, scaledRect, impl->cornerUv, packed, static_cast<int>(scaledRounding));
 			else
-				detail::addRoundedRectFill(data, scaledRect, scaledRounding, color.packed(), impl->whiteUv);
-		});
+				detail::addRoundedRectFill(data, scaledRect, scaledRounding, packed, impl->whiteUv);
+		}, impl->atlasTextureId, clip);
 	}
 
 	void Context::fillRect(Rect rect, const Gradient& gradient, float rounding)
@@ -1442,6 +1482,7 @@ namespace orbis
 	void Context::setAtlas(Texture texture, Vec2 whiteUv, Rect shadowUv)
 	{
 		impl->glowUv = {};
+		impl->cornerUv = {};
 		impl->shadowUv = texture.id ? shadowUv : Rect{};
 		if (texture.id == 0)
 		{
@@ -1458,7 +1499,10 @@ namespace orbis
 	{
 		setAtlas(texture, atlas.whiteUv, atlas.shadowUv);
 		if (texture.id)
+		{
 			impl->glowUv = atlas.glowUv;
+			impl->cornerUv = atlas.cornerUv;
+		}
 	}
 
 	void Context::setFont(const Font& font, Texture texture)
@@ -1739,9 +1783,15 @@ namespace orbis
 		{
 			float x = std::round(origin.x);
 			float baseline = std::round(origin.y + font.ascent * scale);
+			const auto base = data.vertices.size();
+			std::size_t next = base;
 			for (std::size_t i = 0; i < text.size();)
 			{
-				const std::uint32_t codepoint = decodeUtf8(text, i);
+				std::uint32_t codepoint = static_cast<unsigned char>(text[i]);
+				if (codepoint < 128)
+					++i;
+				else
+					codepoint = decodeUtf8(text, i);
 				if (codepoint == '\n')
 				{
 					x = std::round(origin.x);
@@ -1753,21 +1803,51 @@ namespace orbis
 				if (!glyph)
 					continue;
 
-				if (glyph->size.x > 0.0f && glyph->size.y > 0.0f)
-				{
-					const Rect quad{
-						x + glyph->offset.x * scale,
-						baseline + glyph->offset.y * scale,
-						glyph->size.x * scale,
-						glyph->size.y * scale
-					};
-					if (Impl::visible(quad, clip, 1.0f))
-						detail::addTexturedQuad(data, quad, glyph->uv, packedColor);
-				}
-
+				const float left = x + glyph->offset.x * scale;
 				x += lookup.advance(*glyph, text, i) * scale;
+				if (glyph->size.x <= 0 || glyph->size.y <= 0 || left - 1 >= clip.right())
+					continue;
+				const float right = left + glyph->size.x * scale;
+				const float top = baseline + glyph->offset.y * scale;
+				const float bottom = top + glyph->size.y * scale;
+				if (right + 1 <= clip.x || bottom + 1 <= clip.y || top - 1 >= clip.bottom())
+					continue;
+				if (next == data.vertices.size())
+					data.vertices.resize(next + 4 * std::min<std::size_t>(128, text.size() - i + 1));
+				const Rect uv = glyph->uv;
+				Vertex* out = data.vertices.data() + next;
+				out[0] = { { left, top }, { uv.x, uv.y }, packedColor };
+				out[1] = { { right, top }, { uv.right(), uv.y }, packedColor };
+				out[2] = { { right, bottom }, { uv.right(), uv.bottom() }, packedColor };
+				out[3] = { { left, bottom }, { uv.x, uv.bottom() }, packedColor };
+				next += 4;
 			}
-		}, texture.id);
+			if (next == base)
+				return;
+			data.vertices.resize(next);
+			const auto start = data.indices.size();
+			data.indices.resize(start + (next - base) / 4 * 6);
+			Index* out = data.indices.data() + start;
+			std::size_t v = base;
+#if defined(_M_X64) || defined(__SSE2__)
+			const __m128i first = _mm_setr_epi32(0, 1, 2, 0);
+			const __m128i middle = _mm_setr_epi32(2, 3, 4, 5);
+			const __m128i last = _mm_setr_epi32(6, 4, 6, 7);
+			for (; v + 8 <= next; v += 8)
+			{
+				const __m128i offset = _mm_set1_epi32(static_cast<int>(v));
+				_mm_storeu_si128(reinterpret_cast<__m128i*>(out), _mm_add_epi32(offset, first));
+				_mm_storeu_si128(reinterpret_cast<__m128i*>(out + 4), _mm_add_epi32(offset, middle));
+				_mm_storeu_si128(reinterpret_cast<__m128i*>(out + 8), _mm_add_epi32(offset, last));
+				out += 12;
+			}
+#endif
+			for (; v < next; v += 4)
+			{
+				detail::writeQuadIndices(out, static_cast<Index>(v));
+				out += 6;
+			}
+		}, texture.id, clip);
 	}
 
 	void Context::text(std::string_view value)
