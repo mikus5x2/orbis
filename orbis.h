@@ -277,6 +277,32 @@ namespace orbis
 		caption
 	};
 
+	enum class Easing : std::uint8_t
+	{
+		linear,
+		inQuad,
+		outQuad,
+		inOutQuad,
+		outCubic,
+		smoothstep
+	};
+
+	constexpr float ease(Easing curve, float t) noexcept
+	{
+		if (t <= 0.0f) return 0.0f;
+		if (t >= 1.0f) return 1.0f;
+		const float u = 1.0f - t;
+		switch (curve)
+		{
+		case Easing::inQuad: return t * t;
+		case Easing::outQuad: return t * (2.0f - t);
+		case Easing::inOutQuad: return t < 0.5f ? 2 * t * t : 1 - 2 * u * u;
+		case Easing::outCubic: return 1 - u * u * u;
+		case Easing::smoothstep: return t * t * (3 - 2 * t);
+		default: return t;
+		}
+	}
+
 	struct Theme
 	{
 		struct Colors
@@ -334,6 +360,17 @@ namespace orbis
 			float sidebarGap = 6.0f;
 		};
 
+		struct Motion
+		{
+			bool enabled = true;
+			float speed = 1.0f;
+			float hoverDuration = 0.12f;
+			float pressDuration = 0.065f;
+			float toggleDuration = 0.16f;
+			float tabDuration = 0.18f;
+			float popupDuration = 0.14f;
+		};
+
 		struct Icons
 		{
 			std::uint32_t keyboard = 0;
@@ -349,6 +386,7 @@ namespace orbis
 		Spacing spacing;
 		Icons icons;
 		Sizing sizing;
+		Motion motion;
 	};
 
 	using Index = std::uint32_t;
@@ -637,7 +675,19 @@ namespace orbis
 			bool hovered = false;
 			bool held = false;
 			bool clicked = false;
+			Id id = 0;
 		};
+
+		struct Interaction
+		{
+			float hover;
+			float press;
+			float selection;
+		};
+
+		Interaction interaction(Id widget, bool hovered, bool held, int selection = -1);
+		Color buttonColor(ButtonState state, const Theme::Colors& colors);
+		void drawHighlight(Rect bounds, Interaction motion, float rounding);
 
 		struct NumericInput;
 		bool editField(std::string_view key, std::string& buffer, std::string_view placeholder, NumericInput* number,
@@ -657,7 +707,7 @@ namespace orbis
 		void fieldText(Rect bounds, std::string_view value, Color color);
 		void fieldText(Rect bounds, std::string_view value, Color color, const Font& font, Texture texture);
 		void layoutText(std::string_view value, Color color, const Font& font, Texture texture);
-		void drawBoolean(Rect frame, bool value, bool isSwitch, ButtonState state);
+		Color drawBoolean(Rect frame, bool value, bool isSwitch, ButtonState state);
 		bool pickerBody(std::string_view key, Color& color, float height, bool preview);
 		void editHex(Id stateId, Color& color, Rect hex);
 		bool colorDrag(Id control, bool hovered);

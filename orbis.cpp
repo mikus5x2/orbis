@@ -24,6 +24,24 @@ namespace orbis
 		constexpr Id kIdPrime = 1099511628211ull;
 		constexpr std::uint64_t kWindowDragTag = 0x64726167u;
 		constexpr std::uint64_t kWindowResizeTag = 0x72657369u;
+		constexpr Id kInteractionTag = 0x32bc6e7109d4fa85ull;
+		constexpr Id kTabTag = 0x81d0a592bfc3674eull;
+
+		Color mix(Color a, Color b, float t) noexcept
+		{
+			if (t <= 0) return a;
+			if (t >= 1) return b;
+			return { a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t,
+				a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t };
+		}
+
+		float approach(float value, bool on, float dt, float duration) noexcept
+		{
+			if (duration <= 0 || value == float(on))
+				return float(on);
+			const float step = dt / duration;
+			return on ? std::min(1.0f, value + step) : std::max(0.0f, value - step);
+		}
 
 		Id hashBytes(Id seed, const void* data, std::size_t size) noexcept
 		{
@@ -406,12 +424,14 @@ namespace orbis
 			Vec2 lastPointer;
 			Color originalColor;
 			bool recording = false;
+			float progress = 0;
 		};
 
 		struct PopupFrame
 		{
 			SavedState saved;
 			Id id = 0;
+			std::uint32_t opacity = 256;
 		};
 
 		enum class SurfaceKind : std::uint8_t
@@ -639,6 +659,7 @@ namespace orbis
 
 		std::unordered_map<Id, AnimationEntry> animations;
 		std::size_t animationsSeen = 0;
+		std::uint64_t lastInteractionFrame = 0;
 		Vec2 windowDragOffset;
 		Vec2 windowResizeOffset;
 		bool wheelConsumed = false;
@@ -682,6 +703,10 @@ namespace orbis
 		std::function<std::string()> readClipboard;
 		std::function<bool(std::string_view)> writeClipboard;
 		float frameDelta = 0;
+		float motionDelta() const noexcept
+		{
+			return theme.motion.enabled && theme.motion.speed > 0 ? frameDelta * theme.motion.speed : 0;
+		}
 		struct Blend
 		{
 			float halfLife;
@@ -692,8 +717,9 @@ namespace orbis
 
 		float blendFactor(float halfLife) noexcept
 		{
-			if (!(halfLife > 0.0f))
+			if (!theme.motion.enabled || !(theme.motion.speed > 0) || !(halfLife > 0.0f))
 				return 1.0f;
+			halfLife /= theme.motion.speed;
 			for (std::size_t i = 0; i < blendCount; ++i)
 				if (blends[i].halfLife == halfLife)
 					return blends[i].factor;
@@ -860,6 +886,19 @@ namespace orbis
 				bounds.bottom() + margin > clip.y && bounds.y - margin < clip.bottom();
 		}
 
+		void fadePopup(std::size_t firstVertex) noexcept
+		{
+			if (popupFrames.empty() || popupFrames.back().opacity == 256)
+				return;
+			const auto opacity = popupFrames.back().opacity;
+			for (std::size_t i = firstVertex; i < data.vertices.size(); ++i)
+			{
+				auto& color = data.vertices[i].color;
+				const auto alpha = ((color >> 24) * opacity + 128) >> 8;
+				color = (color & 0x00FFFFFFu) | (alpha << 24);
+			}
+		}
+
 		template <typename Emit>
 		void submit(Emit&& emit, std::uintptr_t textureId)
 		{
@@ -870,7 +909,10 @@ namespace orbis
 
 			LayerState& layer = layers[static_cast<std::size_t>(targetLayer)];
 			const auto before = data.indices.size();
+			const auto firstVertex = data.vertices.size();
 			emit(data);
+			if (targetLayer == Layer::popup)
+				fadePopup(firstVertex);
 			const auto count = static_cast<std::uint32_t>(data.indices.size() - before);
 			if (count != 0)
 				detail::addCommand(layer.commands, static_cast<std::uint32_t>(before), clip, count,
@@ -1648,7 +1690,62 @@ namespace orbis
 			releaseMouseCapture(buttonId);
 		}
 
-		return { visible, hovered, activeId() == buttonId, clicked };
+		return { visible, hovered, activeId() == buttonId, clicked, buttonId };
+	}
+
+	Context::Interaction Context::interaction(Id widget, bool hovered, bool held, int selection)
+	{
+		const auto& motion = impl->theme.motion;
+		const float selected = float(selection > 0);
+		if (!motion.enabled || !(motion.speed > 0))
+			return { float(hovered), float(held), selected };
+
+		const bool passive = !hovered && !held && selection < 0;
+		const auto frame = impl->frameIndex;
+		if (passive && frame - impl->lastInteractionFrame > 1)
+			return {};
+		const Id key = widget ^ kInteractionTag;
+		auto it = passive ? impl->animations.find(key)
+			: impl->animations.try_emplace(key, AnimationState{ .selection = selected }, frame - 1).first;
+		if (it == impl->animations.end())
+			return {};
+		auto& entry = it->second;
+		auto& state = entry.state;
+		if (entry.lastFrame != frame)
+		{
+			if (passive && ((!state.hover && !state.press) || frame - entry.lastFrame > 1))
+				return {};
+			if (frame - entry.lastFrame > 1)
+				state = { .selection = selected };
+			entry.lastFrame = frame;
+			++impl->animationsSeen;
+			const float dt = impl->motionDelta();
+			state.hover = approach(state.hover, hovered, dt, motion.hoverDuration);
+			state.press = approach(state.press, held, dt, motion.pressDuration);
+			if (selection >= 0)
+				state.selection = approach(state.selection, selection != 0, dt, motion.toggleDuration);
+			else if (state.hover > 0 || state.press > 0)
+				impl->lastInteractionFrame = frame;
+		}
+		return { ease(Easing::outQuad, state.hover), ease(Easing::outQuad, state.press),
+			ease(Easing::smoothstep, state.selection) };
+	}
+
+	Color Context::buttonColor(ButtonState state, const Theme::Colors& colors)
+	{
+		const auto t = interaction(state.id, state.hovered, state.held);
+		return mix(mix(colors.button, colors.buttonHovered, t.hover), colors.buttonActive, t.press);
+	}
+
+	void Context::drawHighlight(Rect bounds, Interaction motion, float rounding)
+	{
+		const float opacity = std::max(motion.hover, motion.press);
+		if (opacity <= 0)
+			return;
+		const auto& colors = impl->theme.colors;
+		Color highlight = mix(colors.buttonHovered, colors.buttonActive, motion.press);
+		highlight.a *= opacity;
+		fillRect(bounds, highlight, rounding);
 	}
 
 	bool Context::buttonFrame(Rect rect, std::string_view key, const Theme& theme, bool& clicked)
@@ -1658,10 +1755,7 @@ namespace orbis
 		if (!state.visible)
 			return false;
 
-		const Color background = state.held
-			? theme.colors.buttonActive
-			: state.hovered ? theme.colors.buttonHovered : theme.colors.button;
-		fillRect(rect, background, theme.rounding.frame);
+		fillRect(rect, buttonColor(state, theme.colors), theme.rounding.frame);
 
 		return true;
 	}
@@ -1803,15 +1897,14 @@ namespace orbis
 			value = !value;
 
 		const float centerY = origin.y + size.y * 0.5f;
-		drawBoolean({ origin.x, centerY - height * 0.5f, width, height }, value, isSwitch, state);
-		const Color tint = value ? impl->theme.colors.text : impl->theme.colors.textDisabled;
+		const Color tint = drawBoolean({ origin.x, centerY - height * 0.5f, width, height }, value, isSwitch, state);
 		if (glyph)
 			drawIcon({ origin.x + offset, centerY - 8, 16, 16 }, *glyph, tint);
 		text({ origin.x + offset + iconWidth, centerY - caption.y * 0.5f }, label, impl->activeFont->font, impl->activeFont->texture, tint);
 		return state.clicked;
 	}
 
-	void Context::drawBoolean(Rect frame, bool value, bool isSwitch, ButtonState state)
+	Color Context::drawBoolean(Rect frame, bool value, bool isSwitch, ButtonState state)
 	{
 		const auto& colors = impl->theme.colors;
 		const float width = frame.width;
@@ -1819,29 +1912,31 @@ namespace orbis
 		const float radius = height * 0.5f;
 		const float centerY = frame.y + radius;
 		const float rounding = isSwitch ? radius : std::min(radius, impl->theme.rounding.frame);
-		Color background = value ? colors.accent : colors.border;
-		if (state.held || state.hovered)
+		const auto t = interaction(state.id, state.hovered, state.held, value);
+		const Color base = mix(colors.border, colors.accent, t.selection);
+		Color background = base;
+		if (t.hover > 0 || t.press > 0)
 		{
-			const Color target = state.held ? colors.buttonActive : colors.text;
-			const float amount = state.held ? 0.45f : 0.15f;
-			background.r += (target.r - background.r) * amount;
-			background.g += (target.g - background.g) * amount;
-			background.b += (target.b - background.b) * amount;
+			background = mix(mix(base, colors.text, 0.15f * t.hover), mix(base, colors.buttonActive, 0.45f), t.press);
+			background.a = base.a;
 		}
 		fillRect(frame, background, rounding);
 
 		if (isSwitch)
 		{
-			const float centerX = value ? frame.right() - radius : frame.x + radius;
+			const float centerX = std::lerp(frame.x + radius, frame.right() - radius, t.selection);
 			fillCircle({ centerX, centerY }, radius * 0.72f, colors.text);
 		}
-		else if (value)
+		else if (t.selection > 0)
 		{
+			Color ink = colors.text;
+			ink.a *= t.selection;
 			const float thickness = height * 0.12f;
 			const Vec2 joint{ frame.x + width * 0.42f, frame.y + height * 0.70f };
-			line({ frame.x + width * 0.21f, centerY }, joint, colors.text, thickness);
-			line(joint, { frame.x + width * 0.80f, frame.y + height * 0.30f }, colors.text, thickness);
+			line({ frame.x + width * 0.21f, centerY }, joint, ink, thickness);
+			line(joint, { frame.x + width * 0.80f, frame.y + height * 0.30f }, ink, thickness);
 		}
+		return mix(colors.textDisabled, colors.text, t.selection);
 	}
 
 	template <typename T>
@@ -1942,7 +2037,8 @@ namespace orbis
 			fillRect({ split, centerY - 2.0f, row.right() - split, 4.0f }, colors.border, 2.0f);
 		if (ratio > 0.0f)
 			fillRect({ origin.x, centerY - 2.0f, split - origin.x, 4.0f }, colors.accent, 2.0f);
-		fillCircle({ thumbX, centerY }, 6.0f, colors.text);
+		const auto t = interaction(sliderId, hovered, impl->activeId == sliderId);
+		fillCircle({ thumbX, centerY }, 6.0f + t.hover - t.press * 0.6f, colors.text);
 		return changed;
 	}
 
@@ -2027,7 +2123,7 @@ namespace orbis
 		const float rounding = std::min(4.0f, theme.rounding.frame);
 		fillRect(field, open ? colors.accent : colors.border, rounding);
 		fillRect({ field.x + 1, field.y + 1, width - 2, height - 2 },
-			state.hovered || state.held ? colors.buttonHovered : colors.button, std::max(0.0f, rounding - 1));
+			buttonColor(state, colors), std::max(0.0f, rounding - 1));
 		fieldText({ field.x + 9, field.y, width - 31, height },
 			valid ? items[selected] : std::string_view("-"), valid ? colors.text : colors.textDisabled);
 
@@ -2118,14 +2214,29 @@ namespace orbis
 			return false;
 		const auto& colors = theme.colors;
 		fillRect({ origin.x, row.bottom() - 1, width, 1 }, colors.border);
+		const Id group = id(key);
+		float indicator = static_cast<float>(selected);
+		if (selected >= 0 && selected < static_cast<int>(labels.size()) && theme.motion.enabled && theme.motion.speed > 0)
+		{
+			auto& tab = animationState(group ^ kTabTag, { .selection = indicator, .visibility = 1, .value = indicator });
+			if (tab.selection != indicator)
+			{
+				tab.value = std::lerp(tab.value, tab.selection, ease(Easing::outCubic, tab.visibility));
+				tab.selection = indicator;
+				tab.visibility = 0;
+			}
+			tab.visibility = approach(tab.visibility, true, impl->motionDelta(), theme.motion.tabDuration);
+			indicator = std::clamp(std::lerp(tab.value, tab.selection, ease(Easing::outCubic, tab.visibility)),
+				0.0f, static_cast<float>(labels.size() - 1));
+		}
 		for (int i = 0; i < static_cast<int>(labels.size()); ++i)
 		{
 			const Rect cell{ origin.x + i * step, origin.y, step, height };
 			const bool active = selected == i;
-			if (hovered == i)
-				fillRect({ cell.x, cell.y, step, height - 2 }, colors.buttonHovered, theme.rounding.frame);
+			const auto t = interaction(hashBytes(group, &i, sizeof(i)), hovered == i, hovered == i && activeId());
+			drawHighlight({ cell.x, cell.y, step, height - 2 }, t, theme.rounding.frame);
 			if (active)
-				fillRect({ cell.x, cell.bottom() - 2, step, 2 }, colors.accent);
+				fillRect({ origin.x + indicator * step, row.bottom() - 2, step, 2 }, colors.accent);
 			const auto title = labels[i].substr(0, labels[i].find('\n'));
 			const float labelWidth = measureText(title).x;
 			const bool overflow = labelWidth > step;
@@ -2133,7 +2244,7 @@ namespace orbis
 				pushClipRect(cell);
 			text({ cell.x + std::max(0.0f, (step - labelWidth) * 0.5f),
 				cell.y + (height - lineHeight()) * 0.5f }, title, impl->activeFont->font,
-				impl->activeFont->texture, active || hovered == i ? colors.text : colors.textDisabled);
+				impl->activeFont->texture, mix(colors.textDisabled, colors.text, active ? 1.0f : t.hover));
 			if (overflow)
 				popClipRect();
 		}
@@ -2174,16 +2285,22 @@ namespace orbis
 		const auto& colors = impl->theme.colors;
 		fillRect(rail, colors.background);
 		fillRect({ rail.right() - divider, rail.y, divider, height }, colors.border);
+		const Id group = id(key);
 		for (int i = first; i < end; ++i)
 		{
 			const Rect item = itemRect(i);
 			const bool active = selected == i;
-			if (active || hovered == i)
-				fillCircle({ item.x + side * 0.5f, item.y + side * 0.5f }, side * 0.5f,
-					active ? colors.accent : colors.buttonHovered);
+			const auto t = interaction(hashBytes(group, &i, sizeof(i)), hovered == i, hovered == i && activeId(), active);
+			const float emphasis = std::max(t.selection, t.hover);
+			if (emphasis > 0)
+			{
+				Color highlight = mix(colors.buttonHovered, colors.accent, t.selection);
+				highlight.a *= emphasis;
+				fillCircle({ item.x + side * 0.5f, item.y + side * 0.5f }, side * 0.5f - t.press, highlight);
+			}
 			const Glyph* glyph = findGlyph(impl->iconFont, icons[i]);
 			if (impl->iconTexture.id && glyph && glyph->size.x > 0 && glyph->size.y > 0)
-				drawIcon(item, *glyph, active || hovered == i ? colors.text : colors.textDisabled);
+				drawIcon(item, *glyph, mix(colors.textDisabled, colors.text, emphasis));
 		}
 		return before != selected;
 	}
@@ -2227,6 +2344,8 @@ namespace orbis
 		const bool showSwatch = swatchColor && row.width >= 26 + (value ? controlWidth + gap : 0);
 		const Rect swatch{ row.right() - 26, center - 9, 26, 18 };
 		float labelRight = showSwatch ? swatch.x - gap : row.right();
+		const auto& colors = impl->theme.colors;
+		Color tint = colors.text;
 		bool changed = false;
 		if (value)
 		{
@@ -2239,14 +2358,12 @@ namespace orbis
 				changed = true;
 			}
 			if (state.visible)
-				drawBoolean(control, *value, isSwitch, state);
+				tint = drawBoolean(control, *value, isSwitch, state);
 			labelRight = control.x - gap;
 		}
 
-		const auto& colors = impl->theme.colors;
 		if (visible)
 		{
-			const Color tint = value && !*value ? colors.textDisabled : colors.text;
 			float x = row.x;
 			if (icon && labelRight - x >= 24)
 			{
@@ -2273,7 +2390,8 @@ namespace orbis
 		auto popup = std::find_if(impl->popups.begin(), impl->popups.end(),
 			[popupId](const auto& entry) { return entry.id == popupId; });
 		const bool open = popup != impl->popups.end();
-		fillRect(swatch, button.hovered || open ? colors.text : colors.border, 3);
+		const auto swatchMotion = interaction(button.id, button.hovered || open, button.held);
+		fillRect(swatch, mix(colors.border, colors.text, swatchMotion.hover), 3);
 		const Rect chip{ swatch.x + 1, swatch.y + 1, 24, 16 };
 		if (color.a < 1)
 		{
@@ -2319,7 +2437,7 @@ namespace orbis
 			fillCircle(newCenter, 12, colors.window);
 			fillCircle(newCenter, 10, colors.border);
 			fillCircle(newCenter, 9, color);
-			fillRect(reset, restore.hovered ? colors.buttonHovered : colors.button, 5);
+			fillRect(reset, buttonColor(restore, colors), 5);
 			const float inset = std::max(0.0f, (reset.width - measureText("reset").x) * 0.5f);
 			fieldText({ reset.x + inset, reset.y, reset.width - inset, reset.height }, "reset", colors.text);
 			endPopup();
@@ -2809,9 +2927,10 @@ namespace orbis
 
 		const bool focused = focusedId() == fieldId;
 		const float rounding = std::min(4.0f, theme.rounding.frame);
-		fillRect(field, focused ? colors.accent : colors.border, rounding);
+		const auto fieldMotion = interaction(fieldId, hovered && !focused, focused);
+		fillRect(field, mix(colors.border, colors.accent, fieldMotion.press), rounding);
 		fillRect({ field.x + 1, field.y + 1, field.width - 2, height - 2 },
-			hovered && !focused ? colors.buttonHovered : colors.button, std::max(0.0f, rounding - 1));
+			mix(colors.button, colors.buttonHovered, fieldMotion.hover), std::max(0.0f, rounding - 1));
 		const Vec2 pos{ inner.x, field.y + (height - font.lineHeight) * 0.5f };
 		const auto source = value.empty() ? placeholder : std::string_view(value);
 		const std::size_t first = focused ? edit.first : 0;
@@ -3457,7 +3576,7 @@ namespace orbis
 		if (!visible)
 			return false;
 		fieldText({ row.x, row.y, row.width - width - 8, height }, label, colors.text);
-		fillRect(field, state.hovered || state.held ? colors.buttonHovered : colors.button, 5);
+		fillRect(field, buttonColor(state, colors), 5);
 		fieldText({ field.x + 9, field.y, width - 36, height }, name,
 			binding.enabled && binding.key != Key::none ? colors.text : colors.textDisabled);
 		for (int i = 0; i < 3; ++i)
@@ -3512,11 +3631,11 @@ namespace orbis
 		};
 		auto entry = [&](Rect area, std::string_view text, Color tint, std::uint32_t icon)
 		{
-			const auto interaction = buttonBehavior(area, text);
-			if (interaction.hovered || interaction.held)
-				fillRect(area, colors.buttonHovered, 5);
+			const auto item = buttonBehavior(area, text);
+			const auto t = interaction(item.id, item.hovered, item.held);
+			drawHighlight(area, t, 5);
 			caption(area, text, tint, icon);
-			return interaction.clicked;
+			return item.clicked;
 		};
 		if (side > 0)
 		{
@@ -3771,8 +3890,8 @@ namespace orbis
 			pushId(i);
 			const auto option = buttonBehavior(item, {});
 			popId();
-			if (i == focus)
-				fillRect(item, option.held ? colors.buttonActive : colors.buttonHovered, rounding);
+			const auto t = interaction(option.id, i == focus, option.held);
+			drawHighlight(item, t, rounding);
 			fieldText({ item.x + 5, item.y, item.width - 10, height }, items[i],
 				i == selected ? colors.accent : colors.text);
 			if (option.clicked)
@@ -3839,7 +3958,11 @@ namespace orbis
 		it->submitted = true;
 
 		const Impl::SavedState saved = impl->saveState();
-		impl->popupFrames.push_back({ saved, popupId });
+		const auto& motion = impl->theme.motion;
+		it->progress = motion.enabled && motion.speed > 0
+			? approach(it->progress, true, impl->motionDelta(), motion.popupDuration) : 1.0f;
+		const auto opacity = static_cast<std::uint32_t>(64.5f + 192 * ease(Easing::outCubic, it->progress));
+		impl->popupFrames.push_back({ saved, popupId, opacity });
 		pushLayer(Layer::popup);
 		pushZ(static_cast<int>(popupIndex));
 		if (impl->hitTestSurface(rect, { Impl::SurfaceKind::popup, popupId }))
@@ -4113,6 +4236,7 @@ namespace orbis
 		if (rect.width > 0 && clip.width > 0 && clip.height > 0 && Impl::visible(rect, clip))
 		{
 			auto& data = impl->data;
+			const auto firstVertex = data.vertices.size();
 			const auto offset = static_cast<Index>(data.indices.size());
 			const auto& theme = impl->theme;
 			const float radius = std::min({ theme.rounding.section * impl->scale, rect.width * 0.5f, rect.height * 0.5f });
@@ -4128,6 +4252,8 @@ namespace orbis
 			if (rect.width > edge * 2 && rect.height > edge * 2)
 				paint({ rect.x + edge, rect.y + edge, rect.width - edge * 2, rect.height - edge * 2 },
 					radius - edge, theme.colors.child);
+			if (impl->activeLayer() == Layer::popup)
+				impl->fadePopup(firstVertex);
 			commands[section.command] = { offset, static_cast<Index>(data.indices.size() - offset),
 				clip, impl->atlasTextureId, impl->currentZ() };
 		}

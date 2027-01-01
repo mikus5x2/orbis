@@ -269,6 +269,10 @@ namespace
 				ui.beginSection("layout", lucide::kLayoutGrid);
 				ui.sliderInt("opacity", opacity, 0, 100, "%");
 				ui.sliderFloat("spacing", spacing, 0.0f, 16.0f, " px", 1);
+				bool changed = ui.toggle("animations", theme.motion.enabled, lucide::kToggleLeft);
+				changed |= ui.sliderFloat("animation speed", theme.motion.speed, 0.25f, 2.0f, "x", 2);
+				if (changed)
+					ui.setTheme(theme);
 				ui.endSection();
 			}
 		}

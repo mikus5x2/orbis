@@ -22,6 +22,14 @@ ui.progressBar("download", progress.value);
 
 `newFrame()` measures elapsed time automatically. Use `newFrame(deltaSeconds)` to supply a frame duration from the host application or run a fixed-step test.
 
+## Widget motion
+
+The demo's appearance page has an animation switch and a speed slider under layout. Use `theme.motion.enabled` and `theme.motion.speed` to configure the same behavior in an application. A speed of 2 halves transition times. Disabling motion or setting speed to zero snaps widgets and `interpolate` to their targets. Tooltip delays and keyboard repeat stay on real frame time.
+
+The default durations in seconds are 0.12 for hover, 0.065 for press, 0.16 for toggles, 0.18 for tabs and 0.14 for popup entry. Set any duration to zero to skip that transition. Popup hit testing starts immediately and dismissal is instant.
+
+Use `orbis::ease(orbis::Easing::outCubic, progress)` with normalized progress for custom transitions. Available curves are `linear`, `inQuad`, `outQuad`, `inOutQuad`, `outCubic` and `smoothstep`.
+
 ## DX11 rendering
 
 Use `draw()` to restore the previous pipeline state after rendering. If Orbis draws last before presentation, `drawFinalPass()` skips state capture and restoration. Rebind the pipeline state your application needs before its next draw.
