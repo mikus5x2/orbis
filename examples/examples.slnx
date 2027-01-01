@@ -1,3 +1,7 @@
 <Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="Win32" />
+  </Configurations>
   <Project Path="example_win32_dx11\example_win32_dx11.vcxproj" Id="264d8b77-6254-4fb8-a0f7-9368a63b1dd1" />
 </Solution>
