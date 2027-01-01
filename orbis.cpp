@@ -524,11 +524,45 @@ namespace orbis
 			padding = state.padding;
 		}
 
-		Font font;
+		struct Typeface
+		{
+			Font font;
+			Texture texture{};
+		};
+
+		Typeface body;
+		Typeface heading;
+		Typeface caption;
+		const Typeface* activeFont = &body;
+		std::vector<FontRole> fontStack;
+
+		Typeface& slot(FontRole role) noexcept
+		{
+			if (role == FontRole::heading)
+				return heading;
+			if (role == FontRole::caption)
+				return caption;
+			return body;
+		}
+
+		const Typeface& face(FontRole role) noexcept
+		{
+			const auto& selected = slot(role);
+			return selected.font.glyphs.empty() ? body : selected;
+		}
+
+		void refreshFont() noexcept
+		{
+			activeFont = fontStack.empty() ? &body : &face(fontStack.back());
+		}
+
+		const Typeface& widgetFont(FontRole role) noexcept
+		{
+			return fontStack.empty() ? face(role) : *activeFont;
+		}
+
 		Font iconFont;
 		Texture iconTexture{};
-		Texture texture;
-		bool hasFont = false;
 		template<typename T>
 		struct Override
 		{
@@ -832,6 +866,8 @@ namespace orbis
 	{
 		popColor(impl->colorStack.size());
 		popStyle(impl->styleStack.size());
+		impl->fontStack.clear();
+		impl->activeFont = &impl->body;
 		const auto now = std::chrono::steady_clock::now();
 		const float delta = impl->hasFrameTime
 			? std::chrono::duration<float>(now - impl->lastFrameTime).count()
@@ -1192,9 +1228,40 @@ namespace orbis
 
 	void Context::setFont(const Font& font, Texture texture)
 	{
-		impl->font = font;
-		impl->texture = texture;
-		impl->hasFont = true;
+		setFont(FontRole::body, font, texture);
+	}
+
+	void Context::setFont(FontRole role, const Font& font, Texture texture)
+	{
+		auto& slot = impl->slot(role);
+		slot.font = font;
+		slot.texture = texture;
+		impl->refreshFont();
+	}
+
+	void Context::pushFont(FontRole role)
+	{
+		impl->fontStack.push_back(role);
+		impl->activeFont = &impl->face(role);
+	}
+
+	void Context::popFont() noexcept
+	{
+		if (!impl->fontStack.empty())
+		{
+			impl->fontStack.pop_back();
+			impl->refreshFont();
+		}
+	}
+
+	float Context::lineHeight() const noexcept
+	{
+		return impl->activeFont->font.lineHeight;
+	}
+
+	float Context::frameHeight() const noexcept
+	{
+		return std::max(lineHeight(), lineHeight() + impl->theme.spacing.framePadding.y * 2);
 	}
 
 	void Context::setTheme(const Theme& theme)
@@ -1233,6 +1300,11 @@ namespace orbis
 	void Context::pushStyle(float Theme::Spacing::* field, float value)
 	{
 		Impl::pushOverride(impl->styleStack, impl->theme.spacing, field, value);
+	}
+
+	void Context::pushStyle(float Theme::Sizing::* field, float value)
+	{
+		Impl::pushOverride(impl->styleStack, impl->theme.sizing, field, value);
 	}
 
 	void Context::pushStyle(Vec2 Theme::Spacing::* field, Vec2 value)
@@ -1431,18 +1503,36 @@ namespace orbis
 
 	void Context::text(std::string_view value, Color color)
 	{
-		if (value.empty() || !impl->hasFont)
+		layoutText(value, color, impl->activeFont->font, impl->activeFont->texture);
+	}
+
+	void Context::layoutText(std::string_view value, Color color, const Font& font, Texture texture)
+	{
+		if (value.empty() || font.glyphs.empty())
 			return;
 
-		const Vec2 size = measureText(value);
+		const Vec2 size = measureText(value, font);
 		impl->alignCursorX(size.x);
-		text(impl->cursorPosition, value, impl->font, impl->texture, color);
+		text(impl->cursorPosition, value, font, texture, color);
 		advanceCursor(size);
+	}
+
+	void Context::heading(std::string_view value)
+	{
+		const auto& face = impl->face(FontRole::heading);
+		layoutText(value, impl->theme.colors.accent, face.font, face.texture);
+	}
+
+	void Context::caption(std::string_view value)
+	{
+		const auto& face = impl->face(FontRole::caption);
+		layoutText(value, impl->theme.colors.textDisabled, face.font, face.texture);
 	}
 
 	void Context::label(std::string_view caption)
 	{
-		text(caption, impl->theme.colors.textDisabled);
+		const auto& face = impl->widgetFont(FontRole::caption);
+		layoutText(caption, impl->theme.colors.textDisabled, face.font, face.texture);
 	}
 
 	void Context::label(std::string_view caption, std::string_view value)
@@ -1451,23 +1541,33 @@ namespace orbis
 			return text(value);
 		if (value.empty())
 			return label(caption);
-		if (!impl->hasFont)
+		if (impl->activeFont->font.glyphs.empty())
 			return;
 
-		const Vec2 captionSize = measureText(caption);
+		const auto& face = impl->widgetFont(FontRole::caption);
+		const Vec2 captionSize = measureText(caption, face.font);
 		const Vec2 valueSize = measureText(value);
 		const float offset = captionSize.x + impl->theme.spacing.itemSpacing.x;
-		const Vec2 size{ offset + valueSize.x, std::max(captionSize.y, valueSize.y) };
+		const float ascentDelta = impl->activeFont->font.ascent - face.font.ascent;
+		const float captionY = std::max(0.0f, ascentDelta);
+		const float valueY = std::max(0.0f, -ascentDelta);
+		const Vec2 size{ offset + valueSize.x, std::max(captionY + captionSize.y, valueY + valueSize.y) };
 		impl->alignCursorX(size.x);
 		const Vec2 position = impl->cursorPosition;
-		text(position, caption, impl->font, impl->texture, impl->theme.colors.textDisabled);
-		text({ position.x + offset, position.y }, value, impl->font, impl->texture, impl->theme.colors.text);
+		text({ position.x, position.y + captionY }, caption, face.font, face.texture, impl->theme.colors.textDisabled);
+		text({ position.x + offset, position.y + valueY }, value,
+			impl->activeFont->font, impl->activeFont->texture, impl->theme.colors.text);
 		advanceCursor(size);
 	}
 
 	Vec2 Context::measureText(std::string_view value) const noexcept
 	{
-		return measureText(value, impl->font);
+		return measureText(value, impl->activeFont->font);
+	}
+
+	Vec2 Context::measureText(std::string_view value, FontRole role) const noexcept
+	{
+		return measureText(value, impl->face(role).font);
 	}
 
 	bool Context::button(Rect rect, std::string_view label, const Font& font, Texture texture, const Theme& theme)
@@ -1555,12 +1655,12 @@ namespace orbis
 
 	bool Context::button(Vec2 size, std::string_view label)
 	{
-		return button(size, label, impl->font, impl->texture, impl->theme);
+		return button(size, label, impl->activeFont->font, impl->activeFont->texture, impl->theme);
 	}
 
 	bool Context::button(std::string_view label)
 	{
-		if (!impl->hasFont || label.empty())
+		if (impl->activeFont->font.glyphs.empty() || label.empty())
 			return false;
 
 		const Vec2 measured = measureText(label);
@@ -1568,7 +1668,7 @@ namespace orbis
 		impl->alignCursorX(size.x);
 		const Vec2 position = impl->cursorPosition;
 		const bool clicked = textButton({ position.x, position.y, size.x, size.y }, label,
-			impl->font, impl->texture, impl->theme, &measured);
+			impl->activeFont->font, impl->activeFont->texture, impl->theme, &measured);
 		advanceCursor(size);
 		return clicked;
 	}
@@ -1615,7 +1715,7 @@ namespace orbis
 
 	bool Context::iconButton(std::string_view key, std::uint32_t icon)
 	{
-		const float side = std::max(impl->font.lineHeight, impl->iconFont.size)
+		const float side = std::max(lineHeight(), impl->iconFont.size)
 			+ impl->theme.spacing.framePadding.y * 2.0f;
 		return iconButton({ side, side }, key, icon);
 	}
@@ -1644,7 +1744,7 @@ namespace orbis
 			return settingControl(label, nullptr, &value, isSwitch, icon);
 
 		const Vec2 caption = measureText(label);
-		const float height = std::max(16.0f, impl->font.lineHeight);
+		const float height = std::max(16.0f, lineHeight());
 		const float width = isSwitch ? height * 1.8f : height;
 		const Glyph* glyph = controlIcon(icon);
 		const float offset = width + (label.empty() && !glyph ? 0.0f : impl->theme.spacing.itemSpacing.x);
@@ -1664,7 +1764,7 @@ namespace orbis
 		const Color tint = value ? impl->theme.colors.text : impl->theme.colors.textDisabled;
 		if (glyph)
 			drawIcon({ origin.x + offset, centerY - 8, 16, 16 }, *glyph, tint);
-		text({ origin.x + offset + iconWidth, centerY - caption.y * 0.5f }, label, impl->font, impl->texture, tint);
+		text({ origin.x + offset + iconWidth, centerY - caption.y * 0.5f }, label, impl->activeFont->font, impl->activeFont->texture, tint);
 		return state.clicked;
 	}
 
@@ -1706,7 +1806,7 @@ namespace orbis
 		std::string_view suffix, int precision)
 	{
 		const float width = contentRegionAvail().x;
-		const float lineHeight = std::max(1.0f, impl->font.lineHeight);
+		const float lineHeight = std::max(1.0f, this->lineHeight());
 		const Vec2 origin = impl->cursorPosition;
 		const Rect row{ origin.x, origin.y, width, lineHeight + 24.0f };
 		const Rect trackHit{ origin.x, row.bottom() - 20.0f, width, 20.0f };
@@ -1757,8 +1857,8 @@ namespace orbis
 			return changed;
 
 		const auto& colors = impl->theme.colors;
-		const Font& font = impl->font;
-		const Texture texture = impl->texture;
+		const Font& font = impl->activeFont->font;
+		const Texture texture = impl->activeFont->texture;
 		char buffer[64];
 		std::to_chars_result formatted;
 		if constexpr (std::is_integral_v<T>)
@@ -1827,14 +1927,18 @@ namespace orbis
 
 	void Context::fieldText(Rect bounds, std::string_view value, Color color)
 	{
+		fieldText(bounds, value, color, impl->activeFont->font, impl->activeFont->texture);
+	}
+
+	void Context::fieldText(Rect bounds, std::string_view value, Color color, const Font& font, Texture texture)
+	{
 		if (bounds.width <= 0.0f || value.empty())
 			return;
 		value = value.substr(0, value.find('\n'));
-		const bool clipped = measureText(value).x > bounds.width;
+		const bool clipped = measureText(value, font).x > bounds.width;
 		if (clipped)
 			pushClipRect(bounds);
-		text({ bounds.x, bounds.y + (bounds.height - impl->font.lineHeight) * 0.5f },
-			value, impl->font, impl->texture, color);
+		text({ bounds.x, bounds.y + (bounds.height - font.lineHeight) * 0.5f }, value, font, texture, color);
 		if (clipped)
 			popClipRect();
 	}
@@ -1844,8 +1948,10 @@ namespace orbis
 	{
 		const auto& theme = impl->theme;
 		const auto& colors = theme.colors;
-		const float height = std::max(26.0f, impl->font.lineHeight + theme.spacing.framePadding.y * 2.0f);
+		const float height = std::max(theme.sizing.comboHeight, frameHeight());
 		const float available = contentRegionAvail().x;
+		if (width == -1)
+			width = std::max(1.0f, theme.sizing.controlWidth);
 		width = width > 0 ? std::min(width, available) : available;
 		const float rowWidth = showLabel ? available : width;
 		impl->alignCursorX(rowWidth);
@@ -1953,7 +2059,7 @@ namespace orbis
 		const auto& theme = impl->theme;
 		const Vec2 origin = impl->cursorPosition;
 		const float width = contentRegionAvail().x;
-		const float height = std::max(32.0f, impl->font.lineHeight + theme.spacing.framePadding.y * 2);
+		const float height = std::max(theme.sizing.tabHeight, frameHeight());
 		const float step = width / static_cast<float>(labels.size());
 		advanceCursor({ width, height });
 		const Rect row{ origin.x, origin.y, width, height };
@@ -1983,8 +2089,8 @@ namespace orbis
 			if (overflow)
 				pushClipRect(cell);
 			text({ cell.x + std::max(0.0f, (step - labelWidth) * 0.5f),
-				cell.y + (height - impl->font.lineHeight) * 0.5f }, title, impl->font,
-				impl->texture, active || hovered == i ? colors.text : colors.textDisabled);
+				cell.y + (height - lineHeight()) * 0.5f }, title, impl->activeFont->font,
+				impl->activeFont->texture, active || hovered == i ? colors.text : colors.textDisabled);
 			if (overflow)
 				popClipRect();
 		}
@@ -1996,13 +2102,14 @@ namespace orbis
 		if (icons.empty())
 			return false;
 
-		constexpr float width = 56.0f;
+		const auto& sizing = impl->theme.sizing;
+		const float width = std::max(2.0f, sizing.sidebarWidth);
 		constexpr float divider = 1.0f;
-		constexpr float side = 38.0f;
-		constexpr float step = 44.0f;
+		const float side = std::clamp(sizing.sidebarItemSize, 1.0f, width - divider);
+		const float step = side + std::max(0.0f, sizing.sidebarGap);
 		const int count = static_cast<int>(icons.size());
 		const Vec2 origin = impl->cursorPosition;
-		const float height = std::max(contentRegionAvail().y, count * step + 12.0f);
+		const float height = std::max(contentRegionAvail().y, (count - 1) * step + side + 18.0f);
 		advanceCursor({ width, height });
 		const Rect rail{ origin.x, origin.y, width, height };
 		const Rect clip = impl->currentClip();
@@ -2061,7 +2168,7 @@ namespace orbis
 
 	bool Context::settingControl(std::string_view label, Color* swatchColor, bool* value, bool isSwitch, std::uint32_t icon)
 	{
-		const float height = std::max(24.0f, impl->font.lineHeight);
+		const float height = std::max({ 18.0f, impl->theme.sizing.rowHeight, lineHeight() });
 		const Vec2 origin = impl->cursorPosition;
 		const Rect row{ origin.x, origin.y, contentRegionAvail().x, height };
 		advanceCursor({ row.width, height });
@@ -2137,7 +2244,7 @@ namespace orbis
 		if (button.clicked)
 			popup->originalColor = color;
 		const Vec2 display = impl->displaySize / impl->scale;
-		const float fieldHeight = std::max(28.0f, impl->font.lineHeight + impl->theme.spacing.framePadding.y * 2);
+		const float fieldHeight = std::max(impl->theme.sizing.fieldHeight, frameHeight());
 		const float width = std::min(272.0f, display.x);
 		const float planeHeight = std::min(164.0f, display.y - fieldHeight - 140);
 		if (width < 140 || planeHeight < 48)
@@ -2235,7 +2342,7 @@ namespace orbis
 		const Vec2 origin = impl->cursorPosition;
 		const float width = contentRegionAvail().x;
 		height = std::max(48.0f, height);
-		const float fieldHeight = std::max(28.0f, impl->font.lineHeight + impl->theme.spacing.framePadding.y * 2);
+		const float fieldHeight = std::max(impl->theme.sizing.fieldHeight, frameHeight());
 		const Rect bounds{ origin.x, origin.y, width, height + fieldHeight + 76 };
 		advanceCursor({ width, bounds.height });
 		const Rect clip = impl->currentClip();
@@ -2416,11 +2523,11 @@ namespace orbis
 	{
 		const auto& theme = impl->theme;
 		const auto& colors = theme.colors;
-		const auto& font = impl->font;
-		const float height = hexField ? hexField->height : std::max(28.0f, font.lineHeight + theme.spacing.framePadding.y * 2);
+		const auto& font = impl->activeFont->font;
+		const float height = hexField ? hexField->height : std::max(theme.sizing.fieldHeight, frameHeight());
 		const Vec2 origin = impl->cursorPosition;
 		const float available = contentRegionAvail().x;
-		const float width = number ? std::min(112.0f, available) : available;
+		const float width = number ? std::min(std::max(1.0f, theme.sizing.controlWidth), available) : available;
 		const Rect field = hexField ? *hexField : Rect{ origin.x + available - width, origin.y, width, height };
 		if (!hexField)
 			advanceCursor({ available, height });
@@ -2680,7 +2787,7 @@ namespace orbis
 			selection.a *= 0.5f;
 			fillRect({ pos.x + std::min(anchorX, caretX), pos.y, std::abs(caretX - anchorX), font.lineHeight }, selection);
 		}
-		text(pos, source.substr(first, end - first), font, impl->texture,
+		text(pos, source.substr(first, end - first), font, impl->activeFont->texture,
 			value.empty() ? colors.textDisabled : colors.text);
 		if (focused && std::chrono::duration_cast<std::chrono::milliseconds>(impl->lastFrameTime - edit.blink).count() % 1000 < 550)
 			fillRect({ pos.x + caretX, pos.y, 1, font.lineHeight }, colors.text);
@@ -2976,14 +3083,14 @@ namespace orbis
 		if (label.empty() && !impl->layoutStack.empty() &&
 			impl->layoutStack.back().direction == Impl::LayoutDirection::horizontal)
 		{
-			const float height = std::max({ thickness, impl->font.lineHeight, impl->layoutStack.back().lineHeight });
+			const float height = std::max({ thickness, lineHeight(), impl->layoutStack.back().lineHeight });
 			fillRect({ origin.x, origin.y, thickness, height }, colors.border);
 			advanceCursor({ thickness, height });
 			return;
 		}
 
 		const float width = contentRegionAvail().x;
-		const float height = label.empty() ? thickness : std::max(thickness, impl->font.lineHeight);
+		const float height = label.empty() ? thickness : std::max(thickness, lineHeight());
 		advanceCursor({ width, height });
 		float offset = 0;
 		if (!label.empty())
@@ -2994,7 +3101,7 @@ namespace orbis
 			const float textWidth = measureText(label).x;
 			if (textWidth > width)
 				pushClipRect(bounds);
-			text(origin, label, impl->font, impl->texture, colors.textDisabled);
+			text(origin, label, impl->activeFont->font, impl->activeFont->texture, colors.textDisabled);
 			if (textWidth > width)
 				popClipRect();
 			offset = textWidth + impl->theme.spacing.itemSpacing.x;
@@ -3012,8 +3119,8 @@ namespace orbis
 	{
 		const float available = contentRegionAvail().x;
 		const float width = size.x > 0 ? std::min(size.x, available) : available;
-		const float height = size.y > 0 ? size.y : 6.0f;
-		const float header = label.empty() ? 0.0f : impl->font.lineHeight + impl->theme.spacing.itemSpacing.y;
+		const float height = size.y > 0 ? size.y : std::max(1.0f, impl->theme.sizing.progressHeight);
+		const float header = label.empty() ? 0.0f : lineHeight() + impl->theme.spacing.itemSpacing.y;
 		impl->alignCursorX(width);
 		const Vec2 origin = impl->cursorPosition;
 		const Rect bounds{ origin.x, origin.y, width, header + height };
@@ -3032,8 +3139,8 @@ namespace orbis
 			const std::string_view percent(buffer, end - buffer);
 			const float valueWidth = std::min(width, measureText(percent).x);
 			const float labelWidth = width - valueWidth - impl->theme.spacing.itemSpacing.x;
-			fieldText({ origin.x, origin.y, labelWidth, impl->font.lineHeight }, label, colors.text);
-			fieldText({ bounds.right() - valueWidth, origin.y, valueWidth, impl->font.lineHeight },
+			fieldText({ origin.x, origin.y, labelWidth, lineHeight() }, label, colors.text);
+			fieldText({ bounds.right() - valueWidth, origin.y, valueWidth, lineHeight() },
 				percent, colors.textDisabled);
 		}
 
@@ -3060,7 +3167,7 @@ namespace orbis
 
 	bool Context::beginWindow(std::string_view title, Rect initialRect)
 	{
-		if (!impl->hasFont)
+		if (impl->activeFont->font.glyphs.empty())
 			return false;
 
 		const Id windowId = id(title);
@@ -3071,7 +3178,8 @@ namespace orbis
 		if (rect.width <= 0.0f || rect.height <= 0.0f)
 			return false;
 
-		const Font& font = impl->font;
+		const auto& titleFace = impl->widgetFont(FontRole::heading);
+		const Font& font = titleFace.font;
 		const Theme& theme = impl->theme;
 		const float titleBarHeight = font.lineHeight + theme.spacing.framePadding.y * 2.0f;
 		const float minWidth = 120.0f;
@@ -3154,7 +3262,7 @@ namespace orbis
 		text({
 			rect.x + theme.spacing.framePadding.x,
 			rect.y + theme.spacing.framePadding.y
-		}, title, font, impl->texture, theme.colors.text);
+		}, title, font, titleFace.texture, theme.colors.text);
 		const float gripX = rect.right() - 12.0f;
 		const float gripY = rect.bottom() - 12.0f;
 		line({ gripX + 4.0f, gripY + 10.0f }, { gripX + 10.0f, gripY + 4.0f },
@@ -3217,7 +3325,7 @@ namespace orbis
 		if (impl->mouseWheelDelta != 0.0f && state.hovered && maxScroll > 0.0f && !impl->wheelConsumed)
 		{
 			scrollY = std::clamp(
-				scrollY - impl->mouseWheelDelta * 3.0f * impl->font.lineHeight,
+				scrollY - impl->mouseWheelDelta * 3.0f * lineHeight(),
 				0.0f,
 				maxScroll);
 			impl->wheelConsumed = true;
@@ -3289,7 +3397,7 @@ namespace orbis
 	{
 		const auto& colors = impl->theme.colors;
 		const Vec2 origin = impl->cursorPosition;
-		const float height = std::max(28.0f, impl->font.lineHeight + 10);
+		const float height = std::max(impl->theme.sizing.fieldHeight, lineHeight() + 10);
 		const Rect row{ origin.x, origin.y, contentRegionAvail().x, height };
 		advanceCursor({ row.width, height });
 		const Rect clip = impl->currentClip();
@@ -3300,7 +3408,7 @@ namespace orbis
 		const KeyBinding before = binding;
 		char buffer[64];
 		const auto name = bindingName(binding, buffer);
-		const float width = std::min(row.width, std::max(112.0f, measureText(name).x + 42));
+		const float width = std::min(row.width, std::max(impl->theme.sizing.controlWidth, measureText(name).x + 42));
 		const Rect field{ row.right() - width, row.y, width, height };
 		const auto state = buttonBehavior(visible ? field : Rect{}, label);
 		if (!visible)
@@ -3454,7 +3562,7 @@ namespace orbis
 	void Context::tooltip(std::string_view title, std::string_view description, std::uint32_t icon, float delay)
 	{
 		const Rect target = impl->lastItem();
-		if (!impl->hasFont || title.empty() || activeId() || mouseButtonDown(MouseButton::right) ||
+		if (impl->activeFont->font.glyphs.empty() || title.empty() || activeId() || mouseButtonDown(MouseButton::right) ||
 			impl->popups.size() != impl->popupFrames.size() || !hitTest(target))
 			return;
 
@@ -3475,11 +3583,11 @@ namespace orbis
 		const Glyph* glyph = icon && impl->iconTexture.id ? findGlyph(impl->iconFont, icon) : nullptr;
 		const bool hasIcon = glyph && glyph->size.x > 0 && glyph->size.y > 0;
 		const float indent = hasIcon ? 23.0f : 0.0f;
-		const float line = std::max(16.0f, impl->font.lineHeight);
+		const float line = std::max(16.0f, lineHeight());
 		float width = std::min(limit, measureText(title).x + indent);
 		auto& body = impl->tooltipBody;
 		body.clear();
-		GlyphLookup lookup{ impl->font };
+		GlyphLookup lookup{ impl->activeFont->font };
 		for (std::size_t start = 0; start < description.size();)
 		{
 			std::size_t end = start;
@@ -3542,7 +3650,7 @@ namespace orbis
 			pushClipRect({ x + 12, y + 10, width - 24, height - 18 });
 			Color muted = colors.text;
 			muted.a *= 0.76f;
-			text({ x + 14, y + 16 + line }, body, impl->font, impl->texture, muted);
+			text({ x + 14, y + 16 + line }, body, impl->activeFont->font, impl->activeFont->texture, muted);
 			popClipRect();
 		}
 		endOverlay();
@@ -3569,7 +3677,7 @@ namespace orbis
 			return -1;
 
 		const Vec2 display = impl->displaySize / impl->scale;
-		const float height = std::max(28.0f, impl->font.lineHeight + 10);
+		const float height = std::max(impl->theme.sizing.fieldHeight, lineHeight() + 10);
 		const int capacity = static_cast<int>((display.y - 10) / height);
 		const int rows = std::min({ static_cast<int>(actions.size()), capacity, 10 });
 		if (rows < 1 || display.x < 32)
@@ -3858,7 +3966,7 @@ namespace orbis
 		if (impl->mouseWheelDelta != 0.0f && state.hovered && maxScroll > 0.0f && !impl->wheelConsumed)
 		{
 			scrollY = std::clamp(
-				scrollY - impl->mouseWheelDelta * 3.0f * impl->font.lineHeight,
+				scrollY - impl->mouseWheelDelta * 3.0f * lineHeight(),
 				0.0f,
 				maxScroll);
 			impl->wheelConsumed = true;
@@ -3876,11 +3984,11 @@ namespace orbis
 		const Vec2 origin = impl->cursorPosition;
 		const float width = contentRegionAvail().x;
 		if (height <= 0)
-			height = std::max(28.0f, impl->font.lineHeight + theme.spacing.framePadding.y * 2);
-		height = std::max(height, impl->font.lineHeight);
+			height = std::max(theme.sizing.fieldHeight, frameHeight());
+		height = std::max(height, lineHeight());
 		const float gap = std::max(0.0f, impl->theme.spacing.itemSpacing.x);
 		const float available = label.empty() ? width : width - std::min(width * 0.4f, 64.0f + gap);
-		const float right = std::clamp(controlWidth, 0.0f, available);
+		const float right = std::clamp(controlWidth == -1 ? theme.sizing.controlWidth : controlWidth, 0.0f, available);
 		const Rect caption{ origin.x, origin.y, width - right - gap, height };
 		const Rect clip = impl->currentClip();
 		if (clip.width > 0 && clip.height > 0 && Impl::visible(impl->toPixels(caption), clip))
@@ -3914,7 +4022,8 @@ namespace orbis
 		const auto& theme = impl->theme;
 		const Vec2 origin = impl->cursorPosition;
 		const float width = contentRegionAvail().x;
-		const float header = std::max(18.0f, impl->font.lineHeight);
+		const auto& face = impl->widgetFont(FontRole::heading);
+		const float header = std::max({ theme.sizing.sectionHeaderHeight, face.font.lineHeight, icon ? 16.0f : 0.0f });
 		const float gap = std::max(0.0f, impl->theme.spacing.itemSpacing.y);
 		const Rect heading{ origin.x, origin.y, width, header };
 		const Rect clip = impl->currentClip();
@@ -3930,7 +4039,7 @@ namespace orbis
 					offset = 16 + impl->theme.spacing.itemSpacing.x;
 				}
 			}
-			fieldText({ origin.x + offset, origin.y, width - offset, header }, title, theme.colors.accent);
+			fieldText({ origin.x + offset, origin.y, width - offset, header }, title, theme.colors.accent, face.font, face.texture);
 		}
 
 		const float padX = std::clamp(theme.spacing.sectionPadding.x, 0.0f, width * 0.5f);

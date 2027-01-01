@@ -184,7 +184,7 @@ namespace
 				ui.beginSection("preferences", lucide::kSettings);
 				if (holdMode)
 				{
-					ui.beginSettingRow("show counter", 112.0f, 24.0f);
+					ui.beginSettingRow("show counter", theme.sizing.controlWidth, theme.sizing.rowHeight);
 					ui.label(shortcut ? "on" : "off");
 					ui.endSettingRow();
 					ui.tooltip("show counter", "hold the shortcut assigned on the counter tab to show the counter.", lucide::kSearch);
@@ -268,7 +268,7 @@ namespace
 		else
 		{
 			ui.beginSection("settings", lucide::kSettings);
-			ui.beginSettingRow("renderer", 112.0f, 16.0f);
+			ui.beginSettingRow("renderer", theme.sizing.controlWidth, ui.lineHeight());
 			ui.label("d3d11");
 			ui.endSettingRow();
 			ui.separator("display");

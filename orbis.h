@@ -270,6 +270,13 @@ namespace orbis
 	FontAtlas loadFontAtlas(const std::vector<FontSource>& sources, float scale = 1.0f);
 	void appendUtf8(std::string& output, std::uint32_t codepoint);
 
+	enum class FontRole : std::uint8_t
+	{
+		body,
+		heading,
+		caption
+	};
+
 	struct Theme
 	{
 		struct Colors
@@ -313,6 +320,20 @@ namespace orbis
 			Vec2 pagePadding{ 12.0f, 12.0f };
 		};
 
+		struct Sizing
+		{
+			float controlWidth = 112.0f;
+			float fieldHeight = 28.0f;
+			float comboHeight = 26.0f;
+			float rowHeight = 24.0f;
+			float tabHeight = 32.0f;
+			float sectionHeaderHeight = 18.0f;
+			float progressHeight = 6.0f;
+			float sidebarWidth = 56.0f;
+			float sidebarItemSize = 38.0f;
+			float sidebarGap = 6.0f;
+		};
+
 		struct Icons
 		{
 			std::uint32_t keyboard = 0;
@@ -327,6 +348,7 @@ namespace orbis
 		Rounding rounding;
 		Spacing spacing;
 		Icons icons;
+		Sizing sizing;
 	};
 
 	using Index = std::uint32_t;
@@ -405,9 +427,12 @@ namespace orbis
 			Color color = { 1.0f, 1.0f, 1.0f, 1.0f });
 		void text(std::string_view value);
 		void text(std::string_view value, Color color);
+		void heading(std::string_view value);
+		void caption(std::string_view value);
 		void label(std::string_view caption);
 		void label(std::string_view caption, std::string_view value);
 		Vec2 measureText(std::string_view value) const noexcept;
+		Vec2 measureText(std::string_view value, FontRole role) const noexcept;
 		bool button(Rect rect, std::string_view label, const Font& font, Texture texture, const Theme& theme);
 		bool button(Vec2 size, std::string_view label, const Font& font, Texture texture, const Theme& theme);
 		bool button(Vec2 size, std::string_view label);
@@ -421,16 +446,16 @@ namespace orbis
 		bool sliderFloat(std::string_view label, float& value, float minValue, float maxValue,
 			std::string_view suffix = {}, int precision = 2);
 		bool combo(std::string_view label, int& selected, std::span<const std::string_view> items,
-			float width = 112.0f);
+			float width = -1.0f);
 		bool dropdown(std::string_view key, int& selected, std::span<const std::string_view> items,
-			float width = 112.0f);
+			float width = -1.0f);
 		bool combo(std::string_view label, int& selected, std::initializer_list<std::string_view> items,
-			float width = 112.0f)
+			float width = -1.0f)
 		{
 			return combo(label, selected, std::span<const std::string_view>(items), width);
 		}
 		bool dropdown(std::string_view key, int& selected, std::initializer_list<std::string_view> items,
-			float width = 112.0f)
+			float width = -1.0f)
 		{
 			return dropdown(key, selected, std::span<const std::string_view>(items), width);
 		}
@@ -458,12 +483,18 @@ namespace orbis
 		Vec2 measureText(std::string_view text, const Font& font) const noexcept;
 		void setAtlas(Texture texture, Vec2 whiteUv);
 		void setFont(const Font& font, Texture texture);
+		void setFont(FontRole role, const Font& font, Texture texture);
+		void pushFont(FontRole role);
+		void popFont() noexcept;
+		float lineHeight() const noexcept;
+		float frameHeight() const noexcept;
 		void setTheme(const Theme& theme);
 		const Theme& theme() const noexcept;
 		void pushColor(Color Theme::Colors::* field, Color value);
 		void popColor(std::size_t count = 1) noexcept;
 		void pushStyle(float Theme::Rounding::* field, float value);
 		void pushStyle(float Theme::Spacing::* field, float value);
+		void pushStyle(float Theme::Sizing::* field, float value);
 		void pushStyle(Vec2 Theme::Spacing::* field, Vec2 value);
 		void popStyle(std::size_t count = 1) noexcept;
 		DrawList backgroundDrawList() noexcept;
@@ -518,7 +549,7 @@ namespace orbis
 		void endOverlay();
 		bool beginChild(std::string_view id, Vec2 size);
 		void endChild();
-		void beginSettingRow(std::string_view label, float controlWidth = 112.0f, float height = 0.0f);
+		void beginSettingRow(std::string_view label, float controlWidth = -1.0f, float height = 0.0f);
 		void endSettingRow();
 		void beginSection(std::string_view title, std::uint32_t icon = 0);
 		void endSection();
@@ -608,6 +639,8 @@ namespace orbis
 		const Glyph* controlIcon(std::uint32_t icon) const noexcept;
 		void drawIcon(Rect rect, const Glyph& glyph, Color color);
 		void fieldText(Rect bounds, std::string_view value, Color color);
+		void fieldText(Rect bounds, std::string_view value, Color color, const Font& font, Texture texture);
+		void layoutText(std::string_view value, Color color, const Font& font, Texture texture);
 		void drawBoolean(Rect frame, bool value, bool isSwitch, ButtonState state);
 		bool pickerBody(std::string_view key, Color& color, float height, bool preview);
 		void editHex(Id stateId, Color& color, Rect hex);
