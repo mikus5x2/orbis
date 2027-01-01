@@ -236,12 +236,20 @@ namespace orbis
 
 	struct Font
 	{
+		struct Kerning
+		{
+			static constexpr int first = 32;
+			static constexpr int count = 95;
+			float pairs[count][count]{};
+		};
+
 		std::vector<Glyph> glyphs;
 		float size = 0.0f;
 		float ascent = 0.0f;
 		float descent = 0.0f;
 		float lineGap = 0.0f;
 		float lineHeight = 0.0f;
+		std::shared_ptr<const Kerning> kerning;
 	};
 
 	struct FontAtlas

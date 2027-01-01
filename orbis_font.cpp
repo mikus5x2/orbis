@@ -36,8 +36,8 @@ namespace orbis
 			return data;
 		}
 
-		constexpr int kAsciiFirst = 32;
-		constexpr int kAsciiCount = 95;
+		constexpr int kAsciiFirst = Font::Kerning::first;
+		constexpr int kAsciiCount = Font::Kerning::count;
 		constexpr int kOversample = 2;
 		constexpr int kPadding = 1;
 		constexpr int kReservedRows = 2;
@@ -72,6 +72,36 @@ namespace orbis
 				(left + right - glyph.x0 - glyph.x1) * halfPixel,
 				(top + bottom - glyph.y0 - glyph.y1) * halfPixel
 			};
+		}
+
+		void buildKerning(FontBuild& build, const stbtt_fontinfo& info, float scale)
+		{
+			if (!info.kern && !info.gpos)
+				return;
+
+			int glyphs[kAsciiCount]{};
+			for (int codepoint : build.codepoints)
+				if (codepoint >= kAsciiFirst && codepoint < kAsciiFirst + kAsciiCount)
+					glyphs[codepoint - kAsciiFirst] = stbtt_FindGlyphIndex(&info, codepoint);
+
+			std::shared_ptr<Font::Kerning> table;
+			for (int left = 0; left < kAsciiCount; ++left)
+			{
+				if (!glyphs[left])
+					continue;
+				for (int right = 0; right < kAsciiCount; ++right)
+				{
+					if (!glyphs[right])
+						continue;
+					const int adjustment = stbtt_GetGlyphKernAdvance(&info, glyphs[left], glyphs[right]);
+					if (!adjustment)
+						continue;
+					if (!table)
+						table = std::make_shared<Font::Kerning>();
+					table->pairs[left][right] = adjustment * scale;
+				}
+			}
+			build.font.kerning = std::move(table);
 		}
 
 		bool prepareFont(FontBuild& build, const FontSource& source, float scale)
@@ -111,6 +141,7 @@ namespace orbis
 			stbtt_GetFontVMetrics(&info, &ascent, &descent, &lineGap);
 			const float fontScale = stbtt_ScaleForPixelHeight(&info, source.size * scale) / scale;
 
+			buildKerning(build, info, fontScale);
 			build.font.size = source.size;
 			build.font.ascent = static_cast<float>(ascent) * fontScale;
 			build.font.descent = static_cast<float>(descent) * fontScale;

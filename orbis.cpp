@@ -94,8 +94,8 @@ namespace orbis
 
 		const Glyph* findGlyph(const Font& font, std::uint32_t codepoint) noexcept
 		{
-			const auto index = codepoint - 32u;
-			if (index < 95 && index < font.glyphs.size() && font.glyphs[index].codepoint == codepoint)
+			const auto index = codepoint - Font::Kerning::first;
+			if (index < Font::Kerning::count && index < font.glyphs.size() && font.glyphs[index].codepoint == codepoint)
 				return &font.glyphs[index];
 
 			const auto it = std::lower_bound(
@@ -117,6 +117,22 @@ namespace orbis
 		{
 			const Font& font;
 			std::optional<const Glyph*> fallback{};
+
+			float adjustment(std::uint32_t left, std::uint32_t right) const noexcept
+			{
+				left -= Font::Kerning::first;
+				right -= Font::Kerning::first;
+				if (font.kerning && left < Font::Kerning::count && right < Font::Kerning::count)
+					return font.kerning->pairs[left][right];
+				return 0.0f;
+			}
+
+			float advance(const Glyph& glyph, std::string_view text, std::size_t next) const noexcept
+			{
+				if (!font.kerning || next >= text.size())
+					return glyph.advance;
+				return glyph.advance + adjustment(glyph.codepoint, static_cast<unsigned char>(text[next]));
+			}
 
 			const Glyph* operator()(std::uint32_t codepoint)
 			{
@@ -1313,7 +1329,7 @@ namespace orbis
 						detail::addTexturedQuad(data, quad, glyph->uv, packedColor);
 				}
 
-				x += glyph->advance * scale;
+				x += lookup.advance(*glyph, text, i) * scale;
 			}
 		}, texture.id);
 	}
@@ -2370,7 +2386,7 @@ namespace orbis
 		auto advance = [&](std::string_view source, std::size_t& pos)
 		{
 			const Glyph* glyph = lookup(decodeUtf8(source, pos));
-			return glyph ? glyph->advance : 0.0f;
+			return glyph ? lookup.advance(*glyph, source, pos) : 0.0f;
 		};
 		if (focusedId() == fieldId)
 		{
@@ -2602,7 +2618,7 @@ namespace orbis
 
 			const Glyph* glyph = lookup(codepoint);
 			if (glyph)
-				lineWidth += glyph->advance;
+				lineWidth += lookup.advance(*glyph, text, i);
 		}
 
 		return { std::max(width, lineWidth), height };
@@ -3388,7 +3404,9 @@ namespace orbis
 				}
 				auto next = end;
 				const auto* letter = lookup(decodeUtf8(description, next));
-				const float advance = letter ? letter->advance : 0;
+				float advance = letter ? letter->advance : 0;
+				if (letter && end > start)
+					advance += lookup.adjustment(static_cast<unsigned char>(description[end - 1]), letter->codepoint);
 				if (length + advance > limit && end != start)
 				{
 					if (space > start)
