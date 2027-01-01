@@ -19,7 +19,6 @@ namespace orbis::detail
 		constexpr int kMaxPathPoints = 4 * (kMaxCornerSegments + 1);
 
 		using PathBuffer = std::array<Vec2, kMaxPathPoints>;
-		using ColorBuffer = std::array<std::uint32_t, kMaxPathPoints>;
 		using CornerTable = std::array<Vec2, kMaxCornerSegments + 1>;
 
 		struct PackedGradient
@@ -35,9 +34,9 @@ namespace orbis::detail
 			data.vertices.push_back({ position, uv, color });
 		}
 
-		void addTriangle(DrawData& data, std::uint32_t a, std::uint32_t b, std::uint32_t c)
+		void addQuadIndices(DrawData& data, Index base)
 		{
-			data.indices.insert(data.indices.end(), { a, b, c });
+			data.indices.insert(data.indices.end(), { base, base + 1, base + 2, base, base + 2, base + 3 });
 		}
 
 		void addQuad(DrawData& data, Rect rect, std::uint32_t topLeft, std::uint32_t topRight,
@@ -54,8 +53,7 @@ namespace orbis::detail
 			addVertex(data, { right, bottom }, whiteUv, bottomRight);
 			addVertex(data, { left, bottom }, whiteUv, bottomLeft);
 
-			addTriangle(data, baseVertex + 0, baseVertex + 1, baseVertex + 2);
-			addTriangle(data, baseVertex + 0, baseVertex + 2, baseVertex + 3);
+			addQuadIndices(data, baseVertex);
 		}
 
 		std::uint32_t lerpColor(std::uint32_t a, std::uint32_t b, float t)
@@ -124,7 +122,7 @@ namespace orbis::detail
 
 		const std::vector<Vec2>& arcTable(int segments)
 		{
-			static std::array<std::vector<Vec2>, kMaxArcSegments + 1> tables;
+			thread_local std::array<std::vector<Vec2>, kMaxArcSegments + 1> tables;
 			const int count = std::clamp(segments, 1, kMaxArcSegments);
 			std::vector<Vec2>& table = tables[static_cast<std::size_t>(count)];
 			if (table.empty())
@@ -150,18 +148,16 @@ namespace orbis::detail
 				{ rect.x + r, rect.bottom() - r }
 			};
 
-			int count = 0;
-			for (int corner = 0; corner < 4; ++corner)
+			const int stride = cornerSegments + 1;
+			for (int i = 0; i < stride; ++i)
 			{
-				for (int i = 0; i <= cornerSegments; ++i)
-				{
-					const Vec2 d = table[i];
-					const Vec2 directions[4] = { { -d.x, -d.y }, { d.y, -d.x }, { d.x, d.y }, { -d.y, d.x } };
-					out[count++] = centers[corner] + directions[corner] * r;
-				}
+				const Vec2 d = table[i] * r;
+				out[i] = centers[0] - d;
+				out[stride + i] = centers[1] + Vec2{ d.y, -d.x };
+				out[2 * stride + i] = centers[2] + d;
+				out[3 * stride + i] = centers[3] + Vec2{ -d.y, d.x };
 			}
-
-			return count;
+			return 4 * stride;
 		}
 
 		std::uint32_t scaleThicknessAlpha(std::uint32_t color, float thickness)
@@ -172,28 +168,6 @@ namespace orbis::detail
 			const float clamped = std::clamp(thickness, 0.0f, 1.0f);
 			const auto alpha = static_cast<std::uint32_t>(static_cast<float>(color >> 24) * clamped + 0.5f);
 			return (color & 0x00FFFFFFu) | (alpha << 24);
-		}
-
-		void addStrip(DrawData& data, const PathBuffer& a, const ColorBuffer& colorsA,
-			const PathBuffer& b, const ColorBuffer& colorsB, int count, Vec2 whiteUv)
-		{
-			const auto baseVertex = static_cast<std::uint32_t>(data.vertices.size());
-			for (int i = 0; i < count; ++i)
-			{
-				addVertex(data, a[i], whiteUv, colorsA[i]);
-				addVertex(data, b[i], whiteUv, colorsB[i]);
-			}
-
-			for (int i = 0; i < count; ++i)
-			{
-				const int next = i + 1 == count ? 0 : i + 1;
-				const std::uint32_t a0 = baseVertex + static_cast<std::uint32_t>(i) * 2;
-				const std::uint32_t b0 = a0 + 1;
-				const std::uint32_t a1 = baseVertex + static_cast<std::uint32_t>(next) * 2;
-				const std::uint32_t b1 = a1 + 1;
-				addTriangle(data, a0, b0, a1);
-				addTriangle(data, a1, b0, b1);
-			}
 		}
 
 		int arcSegments(float radius)
@@ -298,23 +272,26 @@ namespace orbis::detail
 				cornerSegments,
 				innerFringe);
 
-			ColorBuffer outerFringeColors;
-			ColorBuffer outerColors;
-			ColorBuffer innerColors;
-			ColorBuffer innerFringeColors;
+			const auto base = static_cast<Index>(data.vertices.size());
 			for (int i = 0; i < count; ++i)
 			{
-				const std::uint32_t outerColor = colorAt(outer[i]);
-				const std::uint32_t innerColor = colorAt(inner[i]);
-				outerColors[i] = outerColor;
-				outerFringeColors[i] = outerColor & 0x00FFFFFFu;
-				innerColors[i] = innerColor;
-				innerFringeColors[i] = innerColor & 0x00FFFFFFu;
+				const auto outerColor = colorAt(outer[i]);
+				const auto innerColor = colorAt(inner[i]);
+				addVertex(data, outerFringe[i], whiteUv, outerColor & 0x00FFFFFFu);
+				addVertex(data, outer[i], whiteUv, outerColor);
+				addVertex(data, inner[i], whiteUv, innerColor);
+				addVertex(data, innerFringe[i], whiteUv, innerColor & 0x00FFFFFFu);
 			}
 
-			addStrip(data, outerFringe, outerFringeColors, outer, outerColors, count, whiteUv);
-			addStrip(data, outer, outerColors, inner, innerColors, count, whiteUv);
-			addStrip(data, inner, innerColors, innerFringe, innerFringeColors, count, whiteUv);
+			for (Index lane = 0; lane < 3; ++lane)
+			{
+				for (int i = 0; i < count; ++i)
+				{
+					const Index a = base + lane + i * 4;
+					const Index b = i + 1 == count ? base + lane : a + 4;
+					data.indices.insert(data.indices.end(), { a, a + 1, b, b, a + 1, b + 1 });
+				}
+			}
 		}
 	}
 
@@ -356,8 +333,7 @@ namespace orbis::detail
 		addVertex(data, { right, bottom }, { u1, v1 }, color);
 		addVertex(data, { left, bottom }, { u0, v1 }, color);
 
-		addTriangle(data, baseVertex + 0, baseVertex + 1, baseVertex + 2);
-		addTriangle(data, baseVertex + 0, baseVertex + 2, baseVertex + 3);
+		addQuadIndices(data, baseVertex);
 	}
 
 	void addImage(DrawData& data, Rect rect, std::uint32_t color)
@@ -404,8 +380,7 @@ namespace orbis::detail
 			const std::uint32_t to0 = from0 + 1;
 			const std::uint32_t from1 = from0 + 2;
 			const std::uint32_t to1 = from0 + 3;
-			addTriangle(data, from0, to0, to1);
-			addTriangle(data, from0, to1, from1);
+			data.indices.insert(data.indices.end(), { from0, to0, to1, from0, to1, from1 });
 		}
 	}
 
@@ -473,14 +448,12 @@ namespace orbis::detail
 		const auto outerBase = contourBase + static_cast<std::uint32_t>(segments);
 		for (int i = 0; i < segments; ++i)
 		{
-			const std::uint32_t next = static_cast<std::uint32_t>((i + 1) % segments);
+			const std::uint32_t next = static_cast<Index>(i + 1 == segments ? 0 : i + 1);
 			const std::uint32_t c0 = contourBase + static_cast<std::uint32_t>(i);
 			const std::uint32_t c1 = contourBase + next;
 			const std::uint32_t o0 = outerBase + static_cast<std::uint32_t>(i);
 			const std::uint32_t o1 = outerBase + next;
-			addTriangle(data, baseVertex, c0, c1);
-			addTriangle(data, c0, c1, o1);
-			addTriangle(data, c0, o1, o0);
+			data.indices.insert(data.indices.end(), { baseVertex, c0, c1, c0, c1, o1, c0, o1, o0 });
 		}
 	}
 
@@ -513,17 +486,13 @@ namespace orbis::detail
 		for (int i = 0; i < segments; ++i)
 		{
 			const std::uint32_t current = baseVertex + static_cast<std::uint32_t>(i) * 4;
-			const std::uint32_t next = baseVertex + static_cast<std::uint32_t>((i + 1) % segments) * 4;
+			const std::uint32_t next = baseVertex + static_cast<Index>(i + 1 == segments ? 0 : i + 1) * 4;
 
-			for (int lane = 0; lane < 3; ++lane)
-			{
-				const std::uint32_t c0 = current + static_cast<std::uint32_t>(lane);
-				const std::uint32_t c1 = current + static_cast<std::uint32_t>(lane + 1);
-				const std::uint32_t n0 = next + static_cast<std::uint32_t>(lane);
-				const std::uint32_t n1 = next + static_cast<std::uint32_t>(lane + 1);
-				addTriangle(data, c0, n0, n1);
-				addTriangle(data, c0, n1, c1);
-			}
+			data.indices.insert(data.indices.end(), {
+				current, next, next + 1, current, next + 1, current + 1,
+				current + 1, next + 1, next + 2, current + 1, next + 2, current + 2,
+				current + 2, next + 2, next + 3, current + 2, next + 3, current + 3
+			});
 		}
 	}
 

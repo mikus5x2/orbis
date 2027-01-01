@@ -371,7 +371,7 @@ int main()
 
 		deviceContext->OMSetRenderTargets(1, renderTarget.GetAddressOf(), nullptr);
 		deviceContext->ClearRenderTargetView(renderTarget.Get(), clearColor);
-		renderer.draw(ui.drawData());
+		renderer.drawFinalPass(ui.drawData());
 
 		if (FAILED(swapChain->Present(1, 0)))
 			break;

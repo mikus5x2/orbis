@@ -26,10 +26,13 @@ namespace orbis
 
 		bool valid() const noexcept;
 		void draw(const DrawData& data);
+		void drawFinalPass(const DrawData& data);
 		Texture createTexture(const Image& image);
 		void destroyTexture(Texture texture);
 
 	private:
+		bool prepare(const DrawData& data);
+		void submit(const DrawData& data);
 		bool createDeviceObjects();
 		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> createTextureView(
 			const std::uint8_t* pixels, UINT width, UINT height);
@@ -53,6 +56,7 @@ namespace orbis
 		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> whiteTexture;
 		Microsoft::WRL::ComPtr<ID3D11SamplerState> samplerState;
 		std::vector<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>> textures;
+		Vec2 projectionSize{};
 		UINT vertexCapacity = 0;
 		UINT indexCapacity = 0;
 	};

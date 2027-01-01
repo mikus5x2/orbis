@@ -310,10 +310,9 @@ namespace orbis
 		setKeyState(Key::rightShift, (GetKeyState(VK_RSHIFT) & 0x8000) != 0);
 
 		POINT cursor{};
-		RECT client{};
-		if (GetCursorPos(&cursor) && ScreenToClient(hwnd, &cursor) && GetClientRect(hwnd, &client)
-			&& cursor.x >= client.left && cursor.x < client.right
-			&& cursor.y >= client.top && cursor.y < client.bottom)
+		if (GetCursorPos(&cursor) && ScreenToClient(hwnd, &cursor)
+			&& cursor.x >= rect.left && cursor.x < rect.right
+			&& cursor.y >= rect.top && cursor.y < rect.bottom)
 		{
 			applyCursor(context->mouseCursor());
 		}

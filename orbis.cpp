@@ -191,7 +191,7 @@ namespace orbis
 				std::swap(source, destination);
 			}
 			if (source != &commands)
-				commands = *source;
+				commands.swap(scratch);
 		}
 	}
 
@@ -521,9 +521,15 @@ namespace orbis
 		std::vector<ContainerState> containerStack;
 		std::vector<Align> alignmentStack;
 		std::unordered_map<Id, float> scrollOffsets;
-		std::unordered_map<Id, Rect> windowRects;
-		std::vector<Id> windowOrder;
-		std::unordered_map<Id, std::uint64_t> windowLastFrame;
+		struct WindowState
+		{
+			Id id;
+			Rect rect;
+			std::uint64_t lastFrame;
+		};
+
+		std::vector<WindowState> windows;
+		std::unordered_map<Id, std::size_t> windowIndices;
 		Id focusedWindow = 0;
 		Id pressedWindow = 0;
 		std::uint64_t frameIndex = 0;
@@ -641,10 +647,14 @@ namespace orbis
 			return containerStack.back().scrollY;
 		}
 
-		int windowZ(Id windowId) const noexcept
+		void bringToFront(Id id)
 		{
-			const auto it = std::find(windowOrder.begin(), windowOrder.end(), windowId);
-			return it != windowOrder.end() ? static_cast<int>(it - windowOrder.begin()) : 0;
+			const auto first = windowIndices.at(id);
+			if (first + 1 == windows.size())
+				return;
+			std::rotate(windows.begin() + first, windows.begin() + first + 1, windows.end());
+			for (std::size_t i = first; i < windows.size(); ++i)
+				windowIndices.at(windows[i].id) = i;
 		}
 
 		Vec2 toPixels(Vec2 value) const noexcept
@@ -690,14 +700,10 @@ namespace orbis
 				if (it->rect.contains(point))
 					return { SurfaceKind::popup, it->id };
 			}
-			for (auto it = windowOrder.rbegin(); it != windowOrder.rend(); ++it)
+			for (auto it = windows.rbegin(); it != windows.rend(); ++it)
 			{
-				const auto frameIt = windowLastFrame.find(*it);
-				if (frameIt == windowLastFrame.end() || frameIt->second != frameIndex)
-					continue;
-				const auto rectIt = windowRects.find(*it);
-				if (rectIt != windowRects.end() && rectIt->second.contains(point))
-					return { SurfaceKind::window, *it };
+				if (it->lastFrame == frameIndex && it->rect.contains(point))
+					return { SurfaceKind::window, it->id };
 			}
 			return {};
 		}
@@ -851,12 +857,7 @@ namespace orbis
 			else
 			{
 				impl->focusedWindow = window;
-				auto it = std::find(impl->windowOrder.begin(), impl->windowOrder.end(), window);
-				if (it != impl->windowOrder.end() && it + 1 != impl->windowOrder.end())
-				{
-					impl->windowOrder.erase(it);
-					impl->windowOrder.push_back(window);
-				}
+				impl->bringToFront(window);
 			}
 		}
 		++impl->frameIndex;
@@ -2930,8 +2931,10 @@ namespace orbis
 			return false;
 
 		const Id windowId = id(title);
-		const auto rectIt = impl->windowRects.find(windowId);
-		Rect rect = rectIt != impl->windowRects.end() ? rectIt->second : initialRect;
+		const auto it = impl->windowIndices.find(windowId);
+		const bool isNew = it == impl->windowIndices.end();
+		const auto index = isNew ? impl->windows.size() : it->second;
+		Rect rect = isNew ? initialRect : impl->windows[index].rect;
 		if (rect.width <= 0.0f || rect.height <= 0.0f)
 			return false;
 
@@ -3001,13 +3004,16 @@ namespace orbis
 			}
 		}
 
-		if (std::find(impl->windowOrder.begin(), impl->windowOrder.end(), windowId) == impl->windowOrder.end())
-			impl->windowOrder.push_back(windowId);
-		const int windowZ = impl->windowZ(windowId);
+		const Impl::WindowState window{ windowId, rect, impl->frameIndex };
+		if (isNew)
+		{
+			impl->windows.push_back(window);
+			impl->windowIndices.emplace(windowId, index);
+		}
+		else
+			impl->windows[index] = window;
 		const Impl::SavedState savedState = impl->saveState();
-		pushZ(windowZ);
-		impl->windowRects[windowId] = rect;
-		impl->windowLastFrame[windowId] = impl->frameIndex;
+		pushZ(static_cast<int>(index));
 
 		fillRect(rect, theme.colors.window, theme.rounding.window);
 		fillRect({ rect.x, rect.y, rect.width, titleBarHeight }, theme.colors.child);
@@ -3086,7 +3092,9 @@ namespace orbis
 		impl->scrollOffsets[state.scrollId] = scrollY;
 		impl->containerStack.resize(index - 1);
 		impl->restoreState(state.saved);
-		pushZ(impl->windowZ(state.scrollId));
+		if (maxScroll <= 0.0f)
+			return;
+		pushZ(static_cast<int>(impl->windowIndices.at(state.scrollId)));
 		drawScrollIndicator(*this, state.contentRect, contentHeight, scrollY, maxScroll, impl->theme);
 		popZ();
 	}

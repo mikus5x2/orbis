@@ -53,15 +53,18 @@ namespace orbis
 			for (int y = glyph.y0; y < glyph.y1; ++y)
 			{
 				const auto* row = bitmap + y * stride;
-				for (int x = glyph.x0; x < glyph.x1; ++x)
-				{
-					if (row[x] == 0)
-						continue;
-					left = std::min(left, x);
-					right = std::max(right, x + 1);
-					top = std::min(top, y);
-					bottom = y + 1;
-				}
+				int start = glyph.x0;
+				while (start < glyph.x1 && !row[start])
+					++start;
+				if (start == glyph.x1)
+					continue;
+				int end = glyph.x1;
+				while (!row[end - 1])
+					--end;
+				left = std::min(left, start);
+				right = std::max(right, end);
+				top = std::min(top, y);
+				bottom = y + 1;
 			}
 
 			const float halfPixel = 0.5f / (scale * kOversample);
@@ -171,20 +174,12 @@ namespace orbis
 			return {};
 
 		const std::size_t whiteStart = static_cast<std::size_t>(atlasSize - kReservedRows) * atlasSize;
-		for (std::size_t i = whiteStart; i < bitmap.size(); ++i)
-			bitmap[i] = 255;
-
 		FontAtlas atlas;
 		atlas.image.width = static_cast<std::uint32_t>(atlasSize);
 		atlas.image.height = static_cast<std::uint32_t>(atlasSize);
-		atlas.image.pixels.resize(static_cast<std::size_t>(atlasSize) * atlasSize * 4);
-		for (std::size_t i = 0; i < bitmap.size(); ++i)
-		{
-			atlas.image.pixels[i * 4 + 0] = 255;
-			atlas.image.pixels[i * 4 + 1] = 255;
-			atlas.image.pixels[i * 4 + 2] = 255;
+		atlas.image.pixels.resize(bitmap.size() * 4, 255);
+		for (std::size_t i = 0; i < whiteStart; ++i)
 			atlas.image.pixels[i * 4 + 3] = bitmap[i];
-		}
 
 		const float invSize = 1.0f / static_cast<float>(atlasSize);
 		const float invScale = 1.0f / scale;

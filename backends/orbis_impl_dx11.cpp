@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <utility>
 #include <d3dcompiler.h>
 
 #pragma comment(lib, "d3d11.lib")
@@ -59,28 +60,30 @@ namespace orbis
 			&& samplerState.Get() != nullptr;
 	}
 
+	bool D3D11Backend::prepare(const DrawData& data)
+	{
+		return valid() && !data.vertices.empty() && !data.indices.empty() && !data.commands.empty()
+			&& updateProjection(data.displaySize) && updateVertexBuffer(data.vertices) && updateIndexBuffer(data.indices);
+	}
+
+	void D3D11Backend::drawFinalPass(const DrawData& data)
+	{
+		if (prepare(data))
+			submit(data);
+	}
+
 	void D3D11Backend::draw(const DrawData& data)
 	{
-		if (!valid())
+		if (!prepare(data))
 			return;
 
-		if (data.vertices.empty() || data.indices.empty() || data.commands.empty())
-			return;
-
-		if (!updateVertexBuffer(data.vertices) || !updateIndexBuffer(data.indices) || !updateProjection(data.displaySize))
-			return;
-
-		UINT viewportCount = 0;
-		deviceContext->RSGetViewports(&viewportCount, nullptr);
-		std::array<D3D11_VIEWPORT, D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE> oldViewports{};
-		if (viewportCount != 0)
-			deviceContext->RSGetViewports(&viewportCount, oldViewports.data());
-
-		UINT scissorCount = 0;
-		deviceContext->RSGetScissorRects(&scissorCount, nullptr);
-		std::array<D3D11_RECT, D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE> oldScissors{};
-		if (scissorCount != 0)
-			deviceContext->RSGetScissorRects(&scissorCount, oldScissors.data());
+		constexpr UINT maxRects = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+		std::array<D3D11_VIEWPORT, maxRects> oldViewports;
+		UINT viewportCount = maxRects;
+		deviceContext->RSGetViewports(&viewportCount, oldViewports.data());
+		std::array<D3D11_RECT, maxRects> oldScissors;
+		UINT scissorCount = maxRects;
+		deviceContext->RSGetScissorRects(&scissorCount, oldScissors.data());
 
 		Microsoft::WRL::ComPtr<ID3D11RasterizerState> oldRasterizerState;
 		deviceContext->RSGetState(oldRasterizerState.GetAddressOf());
@@ -129,6 +132,33 @@ namespace orbis
 		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> oldPSResource;
 		deviceContext->PSGetShaderResources(0, 1, oldPSResource.GetAddressOf());
 
+		submit(data);
+
+		deviceContext->RSSetViewports(viewportCount, viewportCount != 0 ? oldViewports.data() : nullptr);
+		deviceContext->RSSetScissorRects(scissorCount, scissorCount != 0 ? oldScissors.data() : nullptr);
+		deviceContext->RSSetState(oldRasterizerState.Get());
+		deviceContext->OMSetBlendState(oldBlendState.Get(), oldBlendFactor, oldSampleMask);
+		deviceContext->OMSetDepthStencilState(oldDepthStencilState.Get(), oldStencilRef);
+		deviceContext->IASetInputLayout(oldInputLayout.Get());
+		ID3D11Buffer* oldVertexBufferPtr = oldVertexBuffer.Get();
+		deviceContext->IASetVertexBuffers(0, 1, &oldVertexBufferPtr, &oldVertexStride, &oldVertexOffset);
+		deviceContext->IASetIndexBuffer(oldIndexBuffer.Get(), oldIndexFormat, oldIndexOffset);
+		deviceContext->IASetPrimitiveTopology(oldTopology);
+		deviceContext->VSSetShader(oldVertexShader.Get(), nullptr, 0);
+		ID3D11Buffer* oldVSConstantBufferPtr = oldVSConstantBuffer.Get();
+		deviceContext->VSSetConstantBuffers(0, 1, &oldVSConstantBufferPtr);
+		deviceContext->GSSetShader(oldGeometryShader.Get(), nullptr, 0);
+		deviceContext->HSSetShader(oldHullShader.Get(), nullptr, 0);
+		deviceContext->DSSetShader(oldDomainShader.Get(), nullptr, 0);
+		deviceContext->PSSetShader(oldPixelShader.Get(), nullptr, 0);
+		ID3D11SamplerState* oldPSSamplerPtr = oldPSSampler.Get();
+		deviceContext->PSSetSamplers(0, 1, &oldPSSamplerPtr);
+		ID3D11ShaderResourceView* oldPSResourcePtr = oldPSResource.Get();
+		deviceContext->PSSetShaderResources(0, 1, &oldPSResourcePtr);
+	}
+
+	void D3D11Backend::submit(const DrawData& data)
+	{
 		const D3D11_VIEWPORT viewport{ 0.0f, 0.0f, data.displaySize.x, data.displaySize.y, 0.0f, 1.0f };
 		deviceContext->RSSetViewports(1, &viewport);
 		deviceContext->RSSetState(rasterizerState.Get());
@@ -195,28 +225,6 @@ namespace orbis
 
 			deviceContext->DrawIndexed(command.indexCount, command.indexOffset, 0);
 		}
-
-		deviceContext->RSSetViewports(viewportCount, viewportCount != 0 ? oldViewports.data() : nullptr);
-		deviceContext->RSSetScissorRects(scissorCount, scissorCount != 0 ? oldScissors.data() : nullptr);
-		deviceContext->RSSetState(oldRasterizerState.Get());
-		deviceContext->OMSetBlendState(oldBlendState.Get(), oldBlendFactor, oldSampleMask);
-		deviceContext->OMSetDepthStencilState(oldDepthStencilState.Get(), oldStencilRef);
-		deviceContext->IASetInputLayout(oldInputLayout.Get());
-		ID3D11Buffer* oldVertexBufferPtr = oldVertexBuffer.Get();
-		deviceContext->IASetVertexBuffers(0, 1, &oldVertexBufferPtr, &oldVertexStride, &oldVertexOffset);
-		deviceContext->IASetIndexBuffer(oldIndexBuffer.Get(), oldIndexFormat, oldIndexOffset);
-		deviceContext->IASetPrimitiveTopology(oldTopology);
-		deviceContext->VSSetShader(oldVertexShader.Get(), nullptr, 0);
-		ID3D11Buffer* oldVSConstantBufferPtr = oldVSConstantBuffer.Get();
-		deviceContext->VSSetConstantBuffers(0, 1, &oldVSConstantBufferPtr);
-		deviceContext->GSSetShader(oldGeometryShader.Get(), nullptr, 0);
-		deviceContext->HSSetShader(oldHullShader.Get(), nullptr, 0);
-		deviceContext->DSSetShader(oldDomainShader.Get(), nullptr, 0);
-		deviceContext->PSSetShader(oldPixelShader.Get(), nullptr, 0);
-		ID3D11SamplerState* oldPSSamplerPtr = oldPSSampler.Get();
-		deviceContext->PSSetSamplers(0, 1, &oldPSSamplerPtr);
-		ID3D11ShaderResourceView* oldPSResourcePtr = oldPSResource.Get();
-		deviceContext->PSSetShaderResources(0, 1, &oldPSResourcePtr);
 	}
 
 	Texture D3D11Backend::createTexture(const Image& image)
@@ -284,7 +292,7 @@ namespace orbis
 		if (FAILED(device->CreateBuffer(&desc, nullptr, buffer.GetAddressOf())))
 			return false;
 
-		vertexBuffer = buffer;
+		vertexBuffer = std::move(buffer);
 		vertexCapacity = capacity;
 		return true;
 	}
@@ -301,7 +309,7 @@ namespace orbis
 		if (FAILED(device->CreateBuffer(&desc, nullptr, buffer.GetAddressOf())))
 			return false;
 
-		indexBuffer = buffer;
+		indexBuffer = std::move(buffer);
 		indexCapacity = capacity;
 		return true;
 	}
@@ -341,6 +349,9 @@ namespace orbis
 		if (displaySize.x <= 0.0f || displaySize.y <= 0.0f)
 			return false;
 
+		if (displaySize == projectionSize)
+			return true;
+
 		const float projection[16] =
 		{
 			2.0f / displaySize.x, 0.0f, 0.0f, 0.0f,
@@ -355,6 +366,8 @@ namespace orbis
 
 		std::memcpy(mapped.pData, projection, sizeof(projection));
 		deviceContext->Unmap(constantBuffer.Get(), 0);
+		if (deviceContext->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE)
+			projectionSize = displaySize;
 		return true;
 	}
 
