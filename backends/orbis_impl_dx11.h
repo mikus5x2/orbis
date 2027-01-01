@@ -31,6 +31,7 @@ namespace orbis
 		Texture createRenderTarget(UINT width, UINT height);
 		bool resizeRenderTarget(Texture& target, UINT width, UINT height);
 		bool drawToTexture(Texture target, const DrawData& data, Color clear = { 0, 0, 0, 0 });
+		bool gaussianBlur(Texture source, Texture scratch, Texture destination, float sigma = 2.0f);
 		bool execute(std::span<const RenderCommand> commands);
 		void destroyTexture(Texture texture);
 
@@ -47,12 +48,26 @@ namespace orbis
 		bool allocateTarget(TextureSlot& slot, UINT width, UINT height);
 		bool createTargetPipeline();
 		bool createEffectPipeline();
+		bool createBlurPipeline();
+		bool updateBlurKernel(float sigma);
+		struct BackdropSource;
+		struct Capture
+		{
+			TextureSlot scratch;
+			Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+			Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
+			UINT width = 0;
+			UINT height = 0;
+		};
+		bool createGlassPipeline();
+		bool drawGlass(const BackdropSource& source, const Backdrop& glass, const DrawCommand& command,
+			const D3D11_VIEWPORT& viewport, const D3D11_RECT& scissor);
 		bool runPasses(std::span<const RenderCommand> commands, ID3D11RenderTargetView* output);
 		struct EffectState;
 		bool submitEffect(const EffectCommand& effect, Vec2 size, EffectState& state);
 		void bindTarget(ID3D11RenderTargetView* target);
 		template<typename Submit>
-		bool withState(bool targets, bool effects, Submit&& render);
+		bool withState(bool targets, bool effects, bool blur, Submit&& render);
 		bool prepare(const DrawData& data);
 		void submit(const DrawData& data);
 		bool createDeviceObjects();
@@ -72,6 +87,13 @@ namespace orbis
 		Microsoft::WRL::ComPtr<ID3D11VertexShader> effectVertexShader;
 		Microsoft::WRL::ComPtr<ID3D11PixelShader> effectPixelShader;
 		Microsoft::WRL::ComPtr<ID3D11Buffer> effectConstants;
+		Microsoft::WRL::ComPtr<ID3D11PixelShader> blurShader;
+		Microsoft::WRL::ComPtr<ID3D11Buffer> blurKernel;
+		float kernelSigma = -1.0f;
+		Capture captures[2];
+		Microsoft::WRL::ComPtr<ID3D11Buffer> glassConstants;
+		Microsoft::WRL::ComPtr<ID3D11PixelShader> glassShader;
+		Microsoft::WRL::ComPtr<ID3D11PixelShader> glassBlurShader;
 		Microsoft::WRL::ComPtr<ID3D11BlendState> additiveBlendState;
 		Microsoft::WRL::ComPtr<ID3D11InputLayout> inputLayout;
 		Microsoft::WRL::ComPtr<ID3D11RasterizerState> rasterizerState;

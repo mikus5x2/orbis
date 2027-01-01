@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <optional>
 #include <utility>
 #include <d3dcompiler.h>
 
@@ -30,17 +31,62 @@ namespace orbis
 			Color tint;
 			UINT mode;
 			UINT premultiplied;
-			UINT padding[2];
+			Vec2 step;
+			Vec2 maskSize;
+			float maskRadius;
+			float padding;
 		};
 
-		static_assert(sizeof(EffectConstants) == 48);
+		constexpr UINT kMaxPairs = 12;
+		constexpr float kMaxSigma = kMaxPairs * 2.0f / 3.0f;
+		constexpr UINT kBlurSlot = 2;
+		constexpr UINT kGlassSlot = 3;
+
+		struct GlassConstants
+		{
+			Rect bounds;
+			Vec2 origin;
+			Vec2 inverseSize;
+			Vec2 limit;
+			float rounding;
+			float refraction;
+			float opacity;
+			float highlight;
+			float edgeWidth;
+			float blur;
+		};
+		static_assert(sizeof(GlassConstants) == 64);
+
+		struct BlurKernel
+		{
+			float center;
+			UINT count;
+			UINT padding[2];
+			struct Pair
+			{
+				float offset;
+				float weight;
+				float first;
+				float second;
+			} pairs[kMaxPairs];
+		};
+
+		static_assert(sizeof(BlurKernel) == 208);
+		static_assert(sizeof(EffectConstants) == 64);
 		constexpr UINT kEffectSlot = 1;
+
+		bool isBlur(Effect effect) noexcept
+		{
+			return effect == Effect::blurHorizontal || effect == Effect::blurVertical;
+		}
 
 		bool validEffect(const EffectCommand& effect)
 		{
 			const auto& rect = effect.destination;
 			const bool full = rect.x == 0 && rect.y == 0 && rect.width == 0 && rect.height == 0;
-			return effect.effect <= Effect::grayscale && effect.blend <= EffectBlend::additive
+			return effect.effect <= Effect::blurVertical && effect.blend <= EffectBlend::additive
+				&& effect.rounding >= 0 && std::isfinite(effect.rounding)
+				&& (!isBlur(effect.effect) || (effect.sigma >= 0 && effect.sigma <= kMaxSigma))
 				&& (full || (rect.width > 0 && rect.height > 0
 					&& rect.x >= D3D11_VIEWPORT_BOUNDS_MIN && rect.y >= D3D11_VIEWPORT_BOUNDS_MIN
 					&& rect.right() <= D3D11_VIEWPORT_BOUNDS_MAX && rect.bottom() <= D3D11_VIEWPORT_BOUNDS_MAX))
@@ -69,6 +115,7 @@ namespace orbis
 		ID3D11ShaderResourceView* source = nullptr;
 		EffectBlend blend = EffectBlend::over;
 		bool bound = false;
+		bool blur = false;
 	};
 
 	D3D11Backend::D3D11Backend(ID3D11Device* device, ID3D11DeviceContext* deviceContext)
@@ -118,7 +165,7 @@ namespace orbis
 	}
 
 	template<typename Submit>
-	bool D3D11Backend::withState(bool targets, bool effects, Submit&& render)
+	bool D3D11Backend::withState(bool targets, bool effects, bool blur, Submit&& render)
 	{
 		constexpr UINT maxRects = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
 		std::array<D3D11_VIEWPORT, maxRects> oldViewports;
@@ -183,9 +230,14 @@ namespace orbis
 		Microsoft::WRL::ComPtr<ID3D11Buffer> oldPSConstants;
 		if (effects)
 			deviceContext->PSGetConstantBuffers(kEffectSlot, 1, oldPSConstants.GetAddressOf());
+		Microsoft::WRL::ComPtr<ID3D11Buffer> oldKernel;
+		if (blur)
+			deviceContext->PSGetConstantBuffers(kBlurSlot, 1, oldKernel.GetAddressOf());
 
 		const bool success = render(oldTargets[0]);
 
+		if (blur)
+			deviceContext->PSSetConstantBuffers(kBlurSlot, 1, oldKernel.GetAddressOf());
 		if (effects)
 			deviceContext->PSSetConstantBuffers(kEffectSlot, 1, oldPSConstants.GetAddressOf());
 		if (targets)
@@ -226,12 +278,52 @@ namespace orbis
 	void D3D11Backend::draw(const DrawData& data)
 	{
 		if (prepare(data))
-			withState(false, false, [&](ID3D11RenderTargetView*)
+			withState(false, false, false, [&](ID3D11RenderTargetView*)
 			{
 				submit(data);
 				return true;
 			});
 	}
+
+	struct D3D11Backend::BackdropSource
+	{
+		ID3D11DeviceContext* context;
+		ID3D11RenderTargetView* targets[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+		UINT count = D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;
+		Microsoft::WRL::ComPtr<ID3D11DepthStencilView> depth;
+		Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+		ID3D11Buffer* buffers[2]{};
+		D3D11_TEXTURE2D_DESC desc{};
+
+		explicit BackdropSource(ID3D11DeviceContext* dc) : context(dc)
+		{
+			context->OMGetRenderTargets(count, targets, depth.GetAddressOf());
+			while (count && !targets[count - 1])
+				--count;
+			context->PSGetConstantBuffers(kBlurSlot, 2, buffers);
+			if (!targets[0])
+				return;
+			Microsoft::WRL::ComPtr<ID3D11Resource> resource;
+			targets[0]->GetResource(resource.GetAddressOf());
+			if (FAILED(resource.As(&texture)))
+				return;
+			texture->GetDesc(&desc);
+			if (desc.SampleDesc.Count != 1 || desc.ArraySize != 1 || desc.MipLevels != 1 ||
+				(desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM && desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM))
+				texture.Reset();
+		}
+
+		~BackdropSource()
+		{
+			context->PSSetConstantBuffers(kBlurSlot, 2, buffers);
+			for (auto* buffer : buffers)
+				if (buffer)
+					buffer->Release();
+			for (auto* target : targets)
+				if (target)
+					target->Release();
+		}
+	};
 
 	void D3D11Backend::submit(const DrawData& data)
 	{
@@ -262,6 +354,7 @@ namespace orbis
 		ID3D11ShaderResourceView* lastView = nullptr;
 		bool premultiplied = false;
 		bool hasScissor = false;
+		std::optional<BackdropSource> backdrop;
 
 		for (const DrawCommand& command : data.commands)
 		{
@@ -277,6 +370,24 @@ namespace orbis
 
 			if (scissor.left >= scissor.right || scissor.top >= scissor.bottom)
 				continue;
+
+			if (command.backdrop && command.backdrop <= data.backdrops.size())
+			{
+				const auto& glass = data.backdrops[command.backdrop - 1];
+				if (!backdrop && deviceContext->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE)
+					backdrop.emplace(deviceContext.Get());
+				if (backdrop && backdrop->texture && drawGlass(*backdrop, glass, command, viewport, scissor))
+				{
+					lastView = nullptr;
+					hasScissor = false;
+					premultiplied = false;
+					deviceContext->PSSetShader(pixelShader.Get(), nullptr, 0);
+					deviceContext->OMSetBlendState(blendState.Get(), nullptr, 0xFFFFFFFF);
+					continue;
+				}
+				if (glass.style.opacity == 0)
+					continue;
+			}
 
 			ID3D11ShaderResourceView* view = whiteTexture.Get();
 			bool isTarget = false;
@@ -312,6 +423,97 @@ namespace orbis
 
 			deviceContext->DrawIndexed(command.indexCount, command.indexOffset, 0);
 		}
+	}
+
+	bool D3D11Backend::drawGlass(const BackdropSource& source, const Backdrop& glass, const DrawCommand& command,
+		const D3D11_VIEWPORT& viewport, const D3D11_RECT& scissor)
+	{
+		const auto& style = glass.style;
+		if (!(style.blur >= 0 && style.blur <= 8 && style.refraction >= 0 && style.refraction <= 32))
+			return false;
+		const Rect& bounds = glass.bounds;
+		const float padding = std::ceil(style.blur * 3 + style.refraction) + 2;
+		const Rect clip{ float(scissor.left), float(scissor.top), float(scissor.right - scissor.left),
+			float(scissor.bottom - scissor.top) };
+		const Rect visible = bounds.intersect(clip);
+		if (visible.width <= 0 || visible.height <= 0)
+			return false;
+		const UINT x = static_cast<UINT>(std::max(0.0f, std::floor(visible.x - padding)));
+		const UINT y = static_cast<UINT>(std::max(0.0f, std::floor(visible.y - padding)));
+		const UINT right = static_cast<UINT>(std::min(float(source.desc.Width), std::ceil(visible.right() + padding)));
+		const UINT bottom = static_cast<UINT>(std::min(float(source.desc.Height), std::ceil(visible.bottom() + padding)));
+		if (right <= x || bottom <= y)
+			return false;
+		const UINT width = right - x;
+		const UINT height = bottom - y;
+		if (!glassConstants && !createGlassPipeline())
+			return false;
+		const bool blur = style.blur > 0;
+		if (blur && (kernelSigma != style.blur && !updateBlurKernel(style.blur)))
+			return false;
+
+		auto& copy = captures[source.desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM];
+		if (copy.width < width || copy.height < height)
+		{
+			Capture next;
+			next.width = std::max(copy.width, (width + 63) & ~63u);
+			next.height = std::max(copy.height, (height + 63) & ~63u);
+			D3D11_TEXTURE2D_DESC desc{};
+			desc.Width = next.width;
+			desc.Height = next.height;
+			desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+			desc.Format = source.desc.Format;
+			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			if (FAILED(device->CreateTexture2D(&desc, nullptr, next.texture.GetAddressOf())) ||
+				FAILED(device->CreateShaderResourceView(next.texture.Get(), nullptr, next.view.GetAddressOf())))
+				return false;
+			copy = std::move(next);
+		}
+		auto& glassScratch = copy.scratch;
+		if (blur && (glassScratch.width != copy.width || glassScratch.height != copy.height) &&
+			!allocateTarget(glassScratch, copy.width, copy.height))
+			return false;
+
+		const Vec2 inverse{ 1.0f / copy.width, 1.0f / copy.height };
+		const GlassConstants constants{ bounds, { float(x), float(y) }, inverse,
+			{ (width - 0.5f) * inverse.x, (height - 0.5f) * inverse.y }, glass.rounding, style.refraction,
+			style.opacity, style.highlight, std::clamp(glass.rounding * 0.6f, 2.0f, 12.0f), style.blur };
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		if (FAILED(deviceContext->Map(glassConstants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+			return false;
+		std::memcpy(mapped.pData, &constants, sizeof(constants));
+		deviceContext->Unmap(glassConstants.Get(), 0);
+
+		ID3D11ShaderResourceView* empty = nullptr;
+		deviceContext->PSSetShaderResources(0, 1, &empty);
+		const D3D11_BOX region{ x, y, 0, right, bottom, 1 };
+		deviceContext->CopySubresourceRegion(copy.texture.Get(), 0, 0, 0, 0, source.texture.Get(), 0, &region);
+		ID3D11Buffer* buffers[]{ blurKernel.Get(), glassConstants.Get() };
+		deviceContext->PSSetConstantBuffers(kBlurSlot, 2, buffers);
+		deviceContext->PSSetShaderResources(0, 1, copy.view.GetAddressOf());
+		if (blur)
+		{
+			const D3D11_VIEWPORT area{ 0, 0, float(width), float(height), 0, 1 };
+			const D3D11_RECT crop{ 0, 0, LONG(width), LONG(height) };
+			deviceContext->OMSetRenderTargets(1, glassScratch.target.GetAddressOf(), nullptr);
+			deviceContext->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+			deviceContext->RSSetViewports(1, &area);
+			deviceContext->RSSetScissorRects(1, &crop);
+			deviceContext->IASetInputLayout(nullptr);
+			deviceContext->VSSetShader(effectVertexShader.Get(), nullptr, 0);
+			deviceContext->PSSetShader(glassBlurShader.Get(), nullptr, 0);
+			deviceContext->Draw(3, 0);
+			deviceContext->OMSetRenderTargets(source.count, source.targets, source.depth.Get());
+			deviceContext->RSSetViewports(1, &viewport);
+			deviceContext->IASetInputLayout(inputLayout.Get());
+			deviceContext->VSSetShader(vertexShader.Get(), nullptr, 0);
+			deviceContext->PSSetShaderResources(0, 1, glassScratch.view.GetAddressOf());
+		}
+		deviceContext->RSSetScissorRects(1, &scissor);
+		deviceContext->OMSetBlendState(targetBlendState.Get(), nullptr, 0xFFFFFFFF);
+		deviceContext->PSSetShader(glassShader.Get(), nullptr, 0);
+		deviceContext->DrawIndexed(command.indexCount, command.indexOffset, 0);
+		return true;
 	}
 
 	Texture D3D11Backend::createTexture(const Image& image)
@@ -404,6 +606,34 @@ namespace orbis
 		return execute(commands);
 	}
 
+	bool D3D11Backend::gaussianBlur(Texture source, Texture scratch, Texture destination, float sigma)
+	{
+		if (source.width != destination.width || source.height != destination.height)
+			return false;
+		if (sigma == 0)
+		{
+			if (source.id == destination.id)
+			{
+				const auto* slot = renderTarget(source);
+				return slot && slot->width == source.width && slot->height == source.height;
+			}
+			const RenderCommand copy[]{
+				RenderPass{ destination, PassLoad::preserve },
+				EffectCommand{ source, Effect::composite, EffectBlend::replace }
+			};
+			return execute(copy);
+		}
+		if (scratch.width != source.width || scratch.height != source.height)
+			return false;
+		const RenderCommand commands[]{
+			RenderPass{ scratch, PassLoad::preserve },
+			EffectCommand{ .source = source, .effect = Effect::blurHorizontal, .blend = EffectBlend::replace, .sigma = sigma },
+			RenderPass{ destination, PassLoad::preserve },
+			EffectCommand{ .source = scratch, .effect = Effect::blurVertical, .blend = EffectBlend::replace, .sigma = sigma }
+		};
+		return execute(commands);
+	}
+
 	bool D3D11Backend::execute(std::span<const RenderCommand> commands)
 	{
 		if (commands.empty())
@@ -415,6 +645,7 @@ namespace orbis
 		std::uintptr_t destination = 0;
 		bool output = false;
 		bool effects = false;
+		bool blur = false;
 		bool geometry = false;
 		for (const auto& command : commands)
 		{
@@ -447,6 +678,7 @@ namespace orbis
 				if (!slot.view || effect->source.width != slot.width || effect->source.height != slot.height)
 					return false;
 				effects = true;
+				blur |= isBlur(effect->effect) && effect->sigma > 0;
 			}
 			else
 			{
@@ -456,7 +688,8 @@ namespace orbis
 				geometry |= !data.commands.empty();
 				for (const auto& draw : data.commands)
 				{
-					if (draw.indexOffset > data.indices.size() || draw.indexCount > data.indices.size() - draw.indexOffset)
+					if (draw.backdrop > data.backdrops.size() || draw.indexOffset > data.indices.size() ||
+						draw.indexCount > data.indices.size() - draw.indexOffset)
 						return false;
 					if (draw.textureId && (draw.textureId == destination || draw.textureId > textures.size()
 						|| !textures[draw.textureId - 1].view))
@@ -476,8 +709,10 @@ namespace orbis
 		}
 		if (effects && !effectConstants && !createEffectPipeline())
 			return false;
+		if (blur && !blurKernel && !createBlurPipeline())
+			return false;
 
-		return withState(true, effects, [&](ID3D11RenderTargetView* target)
+		return withState(true, effects, blur, [&](ID3D11RenderTargetView* target)
 		{
 			return (!output || target) && runPasses(commands, target);
 		});
@@ -533,8 +768,26 @@ namespace orbis
 	bool D3D11Backend::submitEffect(const EffectCommand& effect, Vec2 size, EffectState& state)
 	{
 		const auto& source = textures[effect.source.id - 1];
-		const EffectConstants constants{ effect.uv, effect.tint, static_cast<UINT>(effect.effect),
-			source.target ? 1u : 0u, {} };
+		const bool blur = isBlur(effect.effect) && effect.sigma > 0;
+		EffectConstants constants{ effect.uv, effect.tint, static_cast<UINT>(effect.effect),
+			source.target ? 1u : 0u, {}, {}, 0, 0 };
+		const auto& rect = effect.destination;
+		const D3D11_VIEWPORT viewport{ rect.x, rect.y, rect.width ? rect.width : size.x,
+			rect.height ? rect.height : size.y, 0, 1 };
+		if (effect.rounding > 0)
+		{
+			constants.maskSize = { viewport.Width, viewport.Height };
+			constants.maskRadius = std::min(effect.rounding, 0.5f * std::min(viewport.Width, viewport.Height));
+		}
+		if (blur)
+		{
+			if (kernelSigma != effect.sigma && !updateBlurKernel(effect.sigma))
+				return false;
+			if (effect.effect == Effect::blurHorizontal)
+				constants.step.x = 1.0f / source.width;
+			else
+				constants.step.y = 1.0f / source.height;
+		}
 		if (!state.bound || std::memcmp(&constants, &state.constants, sizeof(constants)) != 0)
 		{
 			D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -555,13 +808,16 @@ namespace orbis
 			deviceContext->GSSetShader(nullptr, nullptr, 0);
 			deviceContext->HSSetShader(nullptr, nullptr, 0);
 			deviceContext->DSSetShader(nullptr, nullptr, 0);
-			deviceContext->PSSetShader(effectPixelShader.Get(), nullptr, 0);
 			deviceContext->PSSetSamplers(0, 1, samplerState.GetAddressOf());
 			deviceContext->PSSetConstantBuffers(kEffectSlot, 1, effectConstants.GetAddressOf());
 		}
-		const auto& rect = effect.destination;
-		const D3D11_VIEWPORT viewport{ rect.x, rect.y, rect.width ? rect.width : size.x,
-			rect.height ? rect.height : size.y, 0, 1 };
+		if (!state.bound || blur != state.blur)
+		{
+			deviceContext->PSSetShader(blur ? blurShader.Get() : effectPixelShader.Get(), nullptr, 0);
+			if (blur)
+				deviceContext->PSSetConstantBuffers(kBlurSlot, 1, blurKernel.GetAddressOf());
+			state.blur = blur;
+		}
 		const D3D11_RECT clip{ 0, 0, static_cast<LONG>(size.x), static_cast<LONG>(size.y) };
 		deviceContext->RSSetViewports(1, &viewport);
 		deviceContext->RSSetScissorRects(1, &clip);
@@ -753,6 +1009,16 @@ namespace orbis
 				float4 tint;
 				uint mode;
 				uint premultiplied;
+				float2 texelStep;
+				float2 maskSize;
+				float maskRadius;
+			};
+
+			cbuffer BlurBuffer : register(b2)
+			{
+				float centerWeight;
+				uint pairCount;
+				float4 taps[12];
 			};
 
 			struct EffectInput
@@ -769,6 +1035,18 @@ namespace orbis
 				return output;
 			}
 
+			float4 finishEffect(float4 color, float2 uv)
+			{
+				float alpha = tint.a;
+				[branch] if (maskRadius > 0)
+				{
+					float2 q = maskRadius - min(uv, 1 - uv) * maskSize;
+					float distanceToEdge = length(max(q, 0)) + min(max(q.x, q.y), 0) - maskRadius;
+					alpha *= saturate(0.5 - distanceToEdge);
+				}
+				return float4(color.rgb * tint.rgb, color.a) * alpha;
+			}
+
 			float4 psEffect(EffectInput input) : SV_TARGET
 			{
 				float4 color = texture0.Sample(sampler0, uvRect.xy + input.uv * uvRect.zw);
@@ -778,7 +1056,102 @@ namespace orbis
 					color.rgb = color.aaa;
 				else if (mode == 2)
 					color.rgb = dot(color.rgb, float3(0.2126, 0.7152, 0.0722));
-				return float4(color.rgb * tint.rgb, color.a) * tint.a;
+				return finishEffect(color, input.uv);
+			}
+
+			float4 sampleStraight(float2 uv)
+			{
+				float4 color = texture0.SampleLevel(sampler0, uv, 0);
+				return float4(color.rgb * color.a, color.a);
+			}
+
+			float4 psBlur(EffectInput input) : SV_TARGET
+			{
+				float2 uv = uvRect.xy + input.uv * uvRect.zw;
+				float4 color;
+				[branch] if (premultiplied)
+				{
+					color = texture0.SampleLevel(sampler0, uv, 0) * centerWeight;
+					[loop] for (uint i = 0; i < pairCount; ++i)
+					{
+						float2 delta = texelStep * taps[i].x;
+						color += (texture0.SampleLevel(sampler0, uv + delta, 0)
+							+ texture0.SampleLevel(sampler0, uv - delta, 0)) * taps[i].y;
+					}
+				}
+				else
+				{
+					color = sampleStraight(uv) * centerWeight;
+					[loop] for (uint j = 0; j < pairCount; ++j)
+					{
+						float2 delta = texelStep * (2 * j + 1);
+						color += (sampleStraight(uv + delta) + sampleStraight(uv - delta)) * taps[j].z;
+						delta += texelStep;
+						color += (sampleStraight(uv + delta) + sampleStraight(uv - delta)) * taps[j].w;
+					}
+				}
+				return finishEffect(color, input.uv);
+			}
+
+			cbuffer GlassBuffer : register(b3)
+			{
+				float4 glassBounds;
+				float2 origin;
+				float2 inverseSize;
+				float2 uvLimit;
+				float rounding;
+				float refraction;
+				float opacity;
+				float highlight;
+				float edgeWidth;
+				float blur;
+			};
+
+			float4 backdropSample(float2 uv)
+			{
+				return texture0.SampleLevel(sampler0, clamp(uv, 0.5 * inverseSize, uvLimit), 0);
+			}
+
+			float4 backdropFilter(float2 uv, float2 axis)
+			{
+				float4 color = backdropSample(uv) * centerWeight;
+				[loop] for (uint i = 0; i < pairCount; ++i)
+				{
+					float2 delta = axis * taps[i].x;
+					color += (backdropSample(uv + delta) + backdropSample(uv - delta)) * taps[i].y;
+				}
+				return color;
+			}
+
+			float4 psGlassHorizontal(EffectInput input) : SV_TARGET
+			{
+				return backdropFilter(input.position.xy * inverseSize, float2(inverseSize.x, 0));
+			}
+
+			float4 psGlass(PSInput input) : SV_TARGET
+			{
+				float2 halfSize = glassBounds.zw * 0.5;
+				float2 p = input.position.xy - glassBounds.xy - halfSize;
+				float2 q = abs(p) - halfSize + rounding;
+				float2 corner = max(q, 0);
+				float len = length(corner);
+				float inset = rounding - len - min(max(q.x, q.y), 0);
+				float2 normal = len > 0 ? corner / max(len, 0.0001)
+					: (q.x > q.y ? float2(1, 0) : float2(0, 1));
+				normal *= sign(p);
+				float edge = saturate(1 - inset / edgeWidth);
+				float2 uv = (input.position.xy - origin + normal * refraction * edge * edge) * inverseSize;
+				float4 scene;
+				[branch] if (blur > 0)
+					scene = backdropFilter(uv, float2(0, inverseSize.y));
+				else
+					scene = backdropSample(uv);
+				float4 color = lerp(scene, float4(input.color.rgb, 1), opacity);
+				float light = saturate(dot(normal, float2(-0.45, -0.89)));
+				float rim = saturate(1 - abs(inset - 0.8) * 0.8);
+				float shine = highlight * ((0.22 + 0.55 * light) * rim + 0.23 * light * edge);
+				color.rgb = lerp(color.rgb, color.aaa, shine);
+				return color * input.color.a;
 			}
 			)";
 
@@ -829,6 +1202,77 @@ namespace orbis
 				effectPixelShader.ReleaseAndGetAddressOf()))
 			&& SUCCEEDED(device->CreateBlendState(&blend, additiveBlendState.ReleaseAndGetAddressOf()))
 			&& SUCCEEDED(device->CreateBuffer(&buffer, nullptr, effectConstants.GetAddressOf()));
+	}
+
+	bool D3D11Backend::createGlassPipeline()
+	{
+		if ((!effectConstants && !createEffectPipeline()) || (!blurKernel && !createBlurPipeline()))
+			return false;
+		Microsoft::WRL::ComPtr<ID3DBlob> horizontal;
+		Microsoft::WRL::ComPtr<ID3DBlob> glass;
+		if (!compileShader("psGlassHorizontal", "ps_5_0", horizontal.GetAddressOf()) ||
+			!compileShader("psGlass", "ps_5_0", glass.GetAddressOf()))
+			return false;
+		D3D11_BUFFER_DESC desc{};
+		desc.ByteWidth = sizeof(GlassConstants);
+		desc.Usage = D3D11_USAGE_DYNAMIC;
+		desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		return SUCCEEDED(device->CreatePixelShader(horizontal->GetBufferPointer(), horizontal->GetBufferSize(),
+				nullptr, glassBlurShader.ReleaseAndGetAddressOf()))
+			&& SUCCEEDED(device->CreatePixelShader(glass->GetBufferPointer(), glass->GetBufferSize(),
+				nullptr, glassShader.ReleaseAndGetAddressOf()))
+			&& SUCCEEDED(device->CreateBuffer(&desc, nullptr, glassConstants.GetAddressOf()));
+	}
+
+	bool D3D11Backend::createBlurPipeline()
+	{
+		Microsoft::WRL::ComPtr<ID3DBlob> shader;
+		if (!compileShader("psBlur", "ps_5_0", shader.GetAddressOf()))
+			return false;
+		D3D11_BUFFER_DESC buffer{};
+		buffer.ByteWidth = sizeof(BlurKernel);
+		buffer.Usage = D3D11_USAGE_DYNAMIC;
+		buffer.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+		buffer.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		return SUCCEEDED(device->CreatePixelShader(shader->GetBufferPointer(), shader->GetBufferSize(), nullptr,
+				blurShader.ReleaseAndGetAddressOf()))
+			&& SUCCEEDED(device->CreateBuffer(&buffer, nullptr, blurKernel.GetAddressOf()));
+	}
+
+	bool D3D11Backend::updateBlurKernel(float sigma)
+	{
+		if (!(sigma > 0 && sigma <= kMaxSigma))
+			return false;
+		BlurKernel kernel{};
+		const UINT radius = static_cast<UINT>(std::ceil(3.0f * sigma));
+		const float factor = -0.5f / sigma / sigma;
+		float sum = 1.0f;
+		for (UINT i = 1; i <= radius; i += 2)
+		{
+			const float first = std::exp(factor * i * i);
+			const float second = i < radius ? std::exp(factor * (i + 1) * (i + 1)) : 0.0f;
+			const float weight = first + second;
+			if (weight == 0)
+				break;
+			kernel.pairs[kernel.count++] = { i + second / weight, weight, first, second };
+			sum += 2 * weight;
+		}
+		kernel.center = 1.0f / sum;
+		for (UINT i = 0; i < kernel.count; ++i)
+		{
+			auto& pair = kernel.pairs[i];
+			pair.weight *= kernel.center;
+			pair.first *= kernel.center;
+			pair.second *= kernel.center;
+		}
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		if (FAILED(deviceContext->Map(blurKernel.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+			return false;
+		std::memcpy(mapped.pData, &kernel, sizeof(kernel));
+		deviceContext->Unmap(blurKernel.Get(), 0);
+		kernelSigma = sigma;
+		return true;
 	}
 
 	bool D3D11Backend::createDeviceObjects()

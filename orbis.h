@@ -306,6 +306,14 @@ namespace orbis
 		}
 	}
 
+	struct GlassStyle
+	{
+		float blur = 2.5f;
+		float opacity = 0.82f;
+		float refraction = 1.5f;
+		float highlight = 0.10f;
+	};
+
 	struct Theme
 	{
 		struct Colors
@@ -411,6 +419,9 @@ namespace orbis
 		Motion motion;
 		Shadows shadows;
 		Glow glow;
+		GlassStyle glass;
+		bool glassPopups = false;
+		bool liquidToggles = false;
 	};
 
 	using Index = std::uint32_t;
@@ -440,6 +451,14 @@ namespace orbis
 		Rect clipRect;
 		std::uintptr_t textureId = 0;
 		int z = 0;
+		std::uint32_t backdrop = 0;
+	};
+
+	struct Backdrop
+	{
+		Rect bounds;
+		float rounding;
+		GlassStyle style;
 	};
 
 	struct DrawData
@@ -448,6 +467,7 @@ namespace orbis
 		std::vector<Vertex> vertices;
 		std::vector<Index> indices;
 		std::vector<DrawCommand> commands;
+		std::vector<Backdrop> backdrops;
 	};
 
 	enum class PassLoad : std::uint8_t
@@ -472,7 +492,9 @@ namespace orbis
 	{
 		composite,
 		alphaMask,
-		grayscale
+		grayscale,
+		blurHorizontal,
+		blurVertical
 	};
 
 	enum class EffectBlend : std::uint8_t
@@ -490,6 +512,8 @@ namespace orbis
 		Rect destination{};
 		Rect uv{ 0, 0, 1, 1 };
 		Color tint{ 1, 1, 1, 1 };
+		float sigma = 2.0f;
+		float rounding = 0.0f;
 	};
 
 	using RenderCommand = std::variant<RenderPass, OutputPass, std::reference_wrapper<const DrawData>, EffectCommand>;
@@ -531,6 +555,8 @@ namespace orbis
 		void newFrame();
 		void newFrame(float deltaSeconds);
 		void render();
+		void backdropBlur(Rect rect, float sigma, float rounding = 0.0f);
+		void glass(Rect rect, Color tint, float rounding, GlassStyle style);
 		void shadow(Rect rect, Color color, float radius, Vec2 offset = {});
 		void glow(Rect rect, Color color, float radius);
 		void fillRect(Rect rect, Color color, float rounding = 0.0f);
@@ -619,6 +645,7 @@ namespace orbis
 		void pushStyle(float Theme::Sizing::* field, float value);
 		void pushStyle(float Theme::Shadows::* field, float value);
 		void pushStyle(float Theme::Glow::* field, float value);
+		void pushStyle(float GlassStyle::* field, float value);
 		void pushStyle(Vec2 Theme::Spacing::* field, Vec2 value);
 		void popStyle(std::size_t count = 1) noexcept;
 		DrawList backgroundDrawList() noexcept;

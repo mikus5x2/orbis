@@ -251,7 +251,7 @@ namespace
 			static bool customText = false;
 			static auto textColor = theme.colors.text;
 			static int appearanceTab = 0;
-			ui.tabs("appearance", appearanceTab, { "colours", "layout" });
+			ui.tabs("appearance", appearanceTab, { "colours", "layout", "glass" });
 			if (appearanceTab == 0)
 			{
 				ui.beginSection("colours", lucide::kPalette);
@@ -264,7 +264,7 @@ namespace
 				}
 				ui.endSection();
 			}
-			else
+			else if (appearanceTab == 1)
 			{
 				ui.beginSection("layout", lucide::kLayoutGrid);
 				ui.sliderInt("opacity", opacity, 0, 100, "%");
@@ -273,6 +273,24 @@ namespace
 				changed |= ui.sliderFloat("animation speed", theme.motion.speed, 0.25f, 2.0f, "x", 2);
 				changed |= ui.toggle("soft shadows", theme.shadows.enabled, lucide::kLayers);
 				changed |= ui.toggle("accent glow", theme.glow.enabled, lucide::kPalette);
+				if (changed)
+					ui.setTheme(theme);
+				ui.endSection();
+			}
+			else
+			{
+				ui.beginSection("glass", lucide::kLayers);
+				const auto p = ui.cursorPosition();
+				const float width = ui.contentRegionAvail().x;
+				const float x = p.x + width * 0.5f;
+				auto preview = theme.glass;
+				preview.opacity = 0.35f;
+				ui.glass({ p.x, p.y + 9, width, 34 }, theme.colors.window, 10, preview);
+				ui.advanceCursor({ width, 52 });
+				bool changed = ui.toggle("glass popups", theme.glassPopups, lucide::kLayers);
+				changed |= ui.toggle("liquid switches", theme.liquidToggles, lucide::kToggleLeft);
+				changed |= ui.sliderFloat("blur", theme.glass.blur, 0.0f, 5.0f, " px", 1);
+				changed |= ui.sliderFloat("refraction", theme.glass.refraction, 0.0f, 4.0f, " px", 1);
 				if (changed)
 					ui.setTheme(theme);
 				ui.endSection();
@@ -350,7 +368,8 @@ int main()
 
 	orbis::Theme theme{
 		.icons = { lucide::kKeyboard, lucide::kToggleLeft, lucide::kPower, lucide::kCopy,
-			lucide::kRotateCcw, lucide::kTrash2 }
+			lucide::kRotateCcw, lucide::kTrash2 },
+		.glassPopups = true
 	};
 	ui.setTheme(theme);
 

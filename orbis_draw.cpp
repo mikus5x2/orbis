@@ -566,7 +566,7 @@ namespace orbis::detail
 		if (!commands.empty())
 		{
 			auto& last = commands.back();
-			if (last.z == z &&
+			if (!last.backdrop && last.z == z &&
 				last.textureId == textureId &&
 				last.clipRect.x == clip.x && last.clipRect.y == clip.y &&
 				last.clipRect.width == clip.width && last.clipRect.height == clip.height &&

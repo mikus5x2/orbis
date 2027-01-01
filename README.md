@@ -112,6 +112,47 @@ Effects accept regular textures and render targets. Choose `composite`, `alphaMa
 
 Draw data is borrowed. Keep it alive and unchanged through execution. Refresh recorded texture handles after resizing. The backend checks the pass order, dimensions and texture dependencies before submitting work. Invalid lists return `false` without clearing any targets. GPU failures during submission can leave partial results.
 
+### Rounded effect masking
+
+Set `EffectCommand::rounding` in destination pixels. Zero keeps square corners. The radius is clamped to half the shorter side. The mask follows the destination even when the source UVs are cropped or flipped.
+
+```cpp
+orbis::EffectCommand panel{
+    .source = target,
+    .destination = { 20, 20, 240, 120 },
+    .rounding = 12.0f
+};
+```
+
+Use the default `over` blend to preserve the background around the corners. With `replace`, the masked corners become transparent. For a two-pass blur, set rounding only on the final pass so the intermediate texture retains all its samples.
+
+### Separable Gaussian blur
+
+Create a scratch render target once at the source's physical pixel dimensions. Reuse it for each blur. The source can be an image or a render target. The destination must be a same-sized render target and may be the source itself.
+
+```cpp
+auto scratch = renderer.createRenderTarget(target.width, target.height);
+if (scratch.id)
+    renderer.gaussianBlur(target, scratch, target, 2.0f);
+```
+
+Sigma is the standard deviation in source pixels, from 0 to 8. The default is 2. Zero copies to a separate destination or skips an in-place blur. For positive sigma, use a scratch target distinct from both endpoints. Resize it when the source size changes and release it with `destroyTexture` when finished.
+
+The helper overwrites its output. Redraw the original content before blurring again to avoid accumulating blur. For custom pass lists, use `Effect::blurHorizontal` followed by `Effect::blurVertical`, with matching `sigma`, `EffectBlend::replace` and separate read and write targets. The kernel extends to three standard deviations and clamps at the texture edges.
+
+### Backdrop blur and glass
+
+Draw the background first, then apply one of these effects before drawing foreground controls.
+
+```cpp
+ui.backdropBlur({ 20, 20, 180, 60 }, 2.5f, 10.0f);
+ui.glass({ 20, 100, 180, 60 }, theme.colors.window, 10.0f, theme.glass);
+```
+
+The DX11 backend samples pixels already drawn to the current target. It captures only the clipped region plus filter padding and reuses textures across frames. Blur and refraction scale with DPI and are capped at 8 and 32 physical pixels respectively. Zero blur skips the filter passes. Use an opaque background for correct compositing. The immediate context supports single-sample, single-mip, non-array RGBA8 and BGRA8 UNORM targets. Other targets skip standalone blur and use a solid tint for glass.
+
+Both `theme.glassPopups` and `theme.liquidToggles` default to false. The demo enables glass popups. Open **appearance → glass** to preview the effect and adjust blur and refraction. Liquid switches capture a small region per visible thumb and skip Gaussian filtering.
+
 ## CPU benchmark
 
 Run from the repository root with a C++20 compiler.

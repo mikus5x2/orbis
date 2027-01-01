@@ -1089,6 +1089,7 @@ namespace orbis
 		impl->data.vertices.clear();
 		impl->data.indices.clear();
 		impl->data.commands.clear();
+		impl->data.backdrops.clear();
 	}
 
 	void Context::render()
@@ -1101,6 +1102,41 @@ namespace orbis
 				stableSortCommandsByZ(layer.commands, impl->commandScratch);
 			commands.insert(commands.end(), layer.commands.begin(), layer.commands.end());
 		}
+	}
+
+	void Context::backdropBlur(Rect rect, float sigma, float rounding)
+	{
+		if (sigma > 0)
+			glass(rect, {}, rounding, { sigma, 0, 0, 0 });
+	}
+
+	void Context::glass(Rect rect, Color tint, float rounding, GlassStyle style)
+	{
+		if (rect.width <= 0 || rect.height <= 0 || tint.a <= 0)
+			return;
+		const Rect bounds = impl->toPixels(rect);
+		const Rect clip = impl->currentClip();
+		if (clip.width <= 0 || clip.height <= 0 || !Impl::visible(bounds, clip))
+			return;
+		const float radius = std::clamp(rounding * impl->scale, 0.0f, std::min(bounds.width, bounds.height) * 0.5f);
+		style.blur = std::clamp(style.blur * impl->scale, 0.0f, 8.0f);
+		style.refraction = std::clamp(style.refraction * impl->scale, 0.0f, 32.0f);
+		style.opacity = std::clamp(style.opacity, 0.0f, 1.0f);
+		style.highlight = std::clamp(style.highlight, 0.0f, 1.0f);
+		auto& data = impl->data;
+		const auto first = data.vertices.size();
+		const auto offset = static_cast<Index>(data.indices.size());
+		if (radius > 0)
+			detail::addRoundedRectFill(data, bounds, radius, tint.packed(), impl->whiteUv);
+		else
+			detail::addQuad(data, snapRect(bounds), tint.packed(), impl->whiteUv);
+		const auto layer = impl->activeLayer();
+		if (layer == Layer::popup)
+			impl->fadePopup(first);
+		data.backdrops.push_back({ bounds, radius, style });
+		impl->layers[static_cast<std::size_t>(layer)].commands.push_back({ offset,
+			static_cast<Index>(data.indices.size() - offset), clip, impl->atlasTextureId, impl->currentZ(),
+			static_cast<std::uint32_t>(data.backdrops.size()) });
 	}
 
 	void Context::shadow(Rect rect, Color color, float radius, Vec2 offset)
@@ -1452,6 +1488,11 @@ namespace orbis
 	void Context::pushStyle(float Theme::Glow::* field, float value)
 	{
 		Impl::pushOverride(impl->styleStack, impl->theme.glow, field, value);
+	}
+
+	void Context::pushStyle(float GlassStyle::* field, float value)
+	{
+		Impl::pushOverride(impl->styleStack, impl->theme.glass, field, value);
 	}
 
 	void Context::pushStyle(Vec2 Theme::Spacing::* field, Vec2 value)
@@ -2006,7 +2047,16 @@ namespace orbis
 		if (isSwitch)
 		{
 			const float centerX = std::lerp(frame.x + radius, frame.right() - radius, t.selection);
-			fillCircle({ centerX, centerY }, radius * 0.72f, colors.text);
+			if (impl->theme.liquidToggles)
+			{
+				const float stretch = 4 * t.selection * (1 - t.selection);
+				const float halfHeight = radius * (0.78f - 0.07f * stretch);
+				const float halfWidth = radius * (0.78f + 0.27f * stretch + 0.10f * t.press);
+				glass({ centerX - halfWidth, centerY - halfHeight, 2 * halfWidth, 2 * halfHeight },
+					colors.text, halfHeight, { 0, 0.38f, 2.5f + stretch, 0.65f });
+			}
+			else
+				fillCircle({ centerX, centerY }, radius * 0.72f, colors.text);
 		}
 		else if (t.selection > 0)
 		{
@@ -4061,7 +4111,10 @@ namespace orbis
 
 		const Theme& theme = impl->theme;
 		shadow(rect, theme.colors.popupShadow, theme.shadows.popup, { 0, theme.shadows.popup * 0.25f });
-		fillRect(rect, theme.colors.window, theme.rounding.popup);
+		if (theme.glassPopups)
+			glass(rect, theme.colors.window, theme.rounding.popup, theme.glass);
+		else
+			fillRect(rect, theme.colors.window, theme.rounding.popup);
 		strokeRect(rect, theme.colors.border, 1.0f, theme.rounding.popup);
 
 		const Rect content{
