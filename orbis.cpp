@@ -1175,6 +1175,12 @@ namespace orbis
 		const auto layer = impl->activeLayer();
 		if (layer == Layer::popup)
 			impl->fadePopup(first);
+		if (style.opacity == 1 && style.highlight == 0)
+		{
+			detail::addCommand(impl->layers[static_cast<std::size_t>(layer)].commands, offset, clip,
+				static_cast<Index>(data.indices.size() - offset), impl->atlasTextureId, impl->currentZ());
+			return;
+		}
 		data.backdrops.push_back({ bounds, radius, style });
 		if (style.highlight > 0 && impl->theme.motion.enabled && impl->theme.motion.speed > 0)
 		{

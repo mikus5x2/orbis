@@ -106,6 +106,8 @@ namespace orbis
 		Microsoft::WRL::ComPtr<ID3D11PixelShader> blurShader;
 		Microsoft::WRL::ComPtr<ID3D11Buffer> blurKernel;
 		float kernelSigma = -1.0f;
+		Microsoft::WRL::ComPtr<ID3D11Buffer> previousKernel;
+		float previousSigma = -1.0f;
 		Capture captures[2];
 		Microsoft::WRL::ComPtr<ID3D11Buffer> glassConstants;
 		Microsoft::WRL::ComPtr<ID3D11PixelShader> glassShader;

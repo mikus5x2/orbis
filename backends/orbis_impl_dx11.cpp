@@ -468,7 +468,9 @@ namespace orbis
 		if (!(style.blur >= 0 && style.blur <= 8 && style.refraction >= 0 && style.refraction <= 32))
 			return false;
 		const Rect& bounds = glass.bounds;
-		const float padding = std::ceil(style.blur * 3 + style.refraction) + 2;
+		const float radius = std::ceil(style.blur * 3);
+		const float margin = std::ceil(style.refraction) + 0.5f;
+		const float padding = radius + margin;
 		const Rect clip{ float(scissor.left), float(scissor.top), float(scissor.right - scissor.left),
 			float(scissor.bottom - scissor.top) };
 		const Rect visible = bounds.intersect(clip);
@@ -535,7 +537,9 @@ namespace orbis
 		if (blur)
 		{
 			const D3D11_VIEWPORT area{ 0, 0, float(width), float(height), 0, 1 };
-			const D3D11_RECT crop{ 0, 0, LONG(width), LONG(height) };
+			const LONG leftEdge = std::max(0L, LONG(std::floor(visible.x - margin)) - LONG(x));
+			const LONG rightEdge = std::min(LONG(width), LONG(std::ceil(visible.right() + margin)) - LONG(x));
+			const D3D11_RECT crop{ leftEdge, 0, rightEdge, LONG(height) };
 			deviceContext->OMSetRenderTargets(1, glassScratch.target.GetAddressOf(), nullptr);
 			deviceContext->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
 			deviceContext->RSSetViewports(1, &area);
@@ -824,9 +828,10 @@ namespace orbis
 			constants.maskSize = { viewport.Width, viewport.Height };
 			constants.maskRadius = std::min(effect.rounding, 0.5f * std::min(viewport.Width, viewport.Height));
 		}
+		const bool kernelChanged = blur && kernelSigma != effect.sigma;
 		if (blur)
 		{
-			if (kernelSigma != effect.sigma && !updateBlurKernel(effect.sigma))
+			if (kernelChanged && !updateBlurKernel(effect.sigma))
 				return false;
 			if (effect.effect == Effect::blurHorizontal)
 				constants.step.x = 1.0f / source.width;
@@ -857,12 +862,10 @@ namespace orbis
 			deviceContext->PSSetConstantBuffers(kEffectSlot, 1, effectConstants.GetAddressOf());
 		}
 		if (!state.bound || blur != state.blur)
-		{
 			deviceContext->PSSetShader(blur ? blurShader.Get() : effectPixelShader.Get(), nullptr, 0);
-			if (blur)
-				deviceContext->PSSetConstantBuffers(kBlurSlot, 1, blurKernel.GetAddressOf());
-			state.blur = blur;
-		}
+		if (blur && (!state.bound || !state.blur || kernelChanged))
+			deviceContext->PSSetConstantBuffers(kBlurSlot, 1, blurKernel.GetAddressOf());
+		state.blur = blur;
 		const D3D11_RECT clip{ 0, 0, static_cast<LONG>(size.x), static_cast<LONG>(size.y) };
 		deviceContext->RSSetViewports(1, &viewport);
 		deviceContext->RSSetScissorRects(1, &clip);
@@ -1374,6 +1377,19 @@ namespace orbis
 	{
 		if (!(sigma > 0 && sigma <= kMaxSigma))
 			return false;
+		if (sigma == previousSigma)
+		{
+			blurKernel.Swap(previousKernel);
+			std::swap(kernelSigma, previousSigma);
+			return true;
+		}
+		if (kernelSigma > 0 && !previousKernel)
+		{
+			D3D11_BUFFER_DESC desc{};
+			blurKernel->GetDesc(&desc);
+			if (FAILED(device->CreateBuffer(&desc, nullptr, previousKernel.GetAddressOf())))
+				return false;
+		}
 		BlurKernel kernel{};
 		const UINT radius = static_cast<UINT>(std::ceil(3.0f * sigma));
 		const float factor = -0.5f / sigma / sigma;
@@ -1397,10 +1413,16 @@ namespace orbis
 			pair.second *= kernel.center;
 		}
 		D3D11_MAPPED_SUBRESOURCE mapped{};
-		if (FAILED(deviceContext->Map(blurKernel.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+		auto* buffer = previousKernel ? previousKernel.Get() : blurKernel.Get();
+		if (FAILED(deviceContext->Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
 			return false;
 		std::memcpy(mapped.pData, &kernel, sizeof(kernel));
-		deviceContext->Unmap(blurKernel.Get(), 0);
+		deviceContext->Unmap(buffer, 0);
+		if (previousKernel)
+		{
+			blurKernel.Swap(previousKernel);
+			previousSigma = kernelSigma;
+		}
 		kernelSigma = sigma;
 		return true;
 	}
