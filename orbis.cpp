@@ -28,6 +28,15 @@ namespace orbis
 		constexpr Id kInteractionTag = 0x32bc6e7109d4fa85ull;
 		constexpr Id kTabTag = 0x81d0a592bfc3674eull;
 
+		struct IdHash
+		{
+			std::size_t operator()(Id id) const noexcept
+			{
+				const Id mixed = id * 0x9E3779B97F4A7C15ull;
+				return static_cast<std::size_t>(mixed ^ (mixed >> 32));
+			}
+		};
+
 		Color mix(Color a, Color b, float t) noexcept
 		{
 			if (t <= 0) return a;
@@ -48,11 +57,17 @@ namespace orbis
 		{
 			const auto* bytes = static_cast<const unsigned char*>(data);
 			Id hash = seed;
-			for (std::size_t i = 0; i < size; ++i)
+			while (size >= 4)
 			{
-				hash ^= bytes[i];
-				hash *= kIdPrime;
+				hash = (hash ^ bytes[0]) * kIdPrime;
+				hash = (hash ^ bytes[1]) * kIdPrime;
+				hash = (hash ^ bytes[2]) * kIdPrime;
+				hash = (hash ^ bytes[3]) * kIdPrime;
+				bytes += 4;
+				size -= 4;
 			}
+			for (std::size_t i = 0; i < size; ++i)
+				hash = (hash ^ bytes[i]) * kIdPrime;
 			return hash;
 		}
 
@@ -654,7 +669,7 @@ namespace orbis
 		std::vector<LayoutState> layoutStack;
 		std::vector<ContainerState> containerStack;
 		std::vector<Align> alignmentStack;
-		std::unordered_map<Id, float> scrollOffsets;
+		std::unordered_map<Id, float, IdHash> scrollOffsets;
 		struct WindowState
 		{
 			Id id;
@@ -663,7 +678,7 @@ namespace orbis
 		};
 
 		std::vector<WindowState> windows;
-		std::unordered_map<Id, std::size_t> windowIndices;
+		std::unordered_map<Id, std::size_t, IdHash> windowIndices;
 		Id focusedWindow = 0;
 		Id pressedWindow = 0;
 		std::uint64_t frameIndex = 0;
@@ -674,7 +689,7 @@ namespace orbis
 		};
 
 		std::pmr::unsynchronized_pool_resource animationPool{ std::pmr::pool_options{ 0, 128 } };
-		std::pmr::unordered_map<Id, AnimationEntry> animations{ &animationPool };
+		std::pmr::unordered_map<Id, AnimationEntry, IdHash> animations{ &animationPool };
 		std::size_t animationsSeen = 0;
 		std::uint64_t lastInteractionFrame = 0;
 		Vec2 windowDragOffset;
@@ -713,7 +728,7 @@ namespace orbis
 			bool seen = false;
 			std::chrono::steady_clock::time_point blink;
 		} edit;
-		std::unordered_map<Id, PickerState> pickers;
+		std::unordered_map<Id, PickerState, IdHash> pickers;
 		std::string numberBuffer;
 		std::string numberPreview;
 		double originalNumber = 0;
@@ -1890,7 +1905,9 @@ namespace orbis
 				state = { .selection = selected };
 			entry.lastFrame = frame;
 			++impl->animationsSeen;
-			const float dt = impl->motionDelta();
+			if (!hovered && !held && !state.hover && !state.press && state.selection == selected)
+				return { 0, 0, selected };
+			const float dt = impl->frameDelta * motion.speed;
 			state.hover = approach(state.hover, hovered, dt, motion.hoverDuration);
 			state.press = approach(state.press, held, dt, motion.pressDuration);
 			if (selection >= 0)
@@ -2323,7 +2340,7 @@ namespace orbis
 		if (width < 24.0f)
 			return false;
 
-		const Id popupId = id(key);
+		const Id popupId = state.id;
 		if (state.clicked)
 			openPopup(popupId);
 		auto popup = std::find_if(impl->popups.begin(), impl->popups.end(),
@@ -2378,7 +2395,7 @@ namespace orbis
 		return changed;
 	}
 
-	int Context::navigationBehavior(std::string_view key, int& selected, Rect first, float step, int count, bool vertical)
+	int Context::navigationBehavior(Id group, int& selected, Rect first, float step, int count, bool vertical)
 	{
 		const float distance = vertical ? mousePosition().y - first.y : mousePosition().x - first.x;
 		int index = impl->pressedNavigationItem;
@@ -2395,10 +2412,9 @@ namespace orbis
 			first.y += index * step;
 		else
 			first.x += index * step;
-		pushId(key);
-		pushId(index);
+		const std::uint64_t item = index;
+		impl->idStack.push_back(hashBytes(group, &item, sizeof(item)));
 		const auto state = buttonBehavior(first, {});
-		popId();
 		popId();
 		if (state.held)
 			impl->pressedNavigationItem = index;
@@ -2425,13 +2441,13 @@ namespace orbis
 			return false;
 
 		const int before = selected;
-		const int hovered = navigationBehavior(key, selected, { origin.x, origin.y, step, height },
+		const Id group = id(key);
+		const int hovered = navigationBehavior(group, selected, { origin.x, origin.y, step, height },
 			step, static_cast<int>(labels.size()), false);
 		if (!visible)
 			return false;
 		const auto& colors = theme.colors;
 		fillRect({ origin.x, row.bottom() - 1, width, 1 }, colors.border);
-		const Id group = id(key);
 		float indicator = static_cast<float>(selected);
 		if (selected >= 0 && selected < static_cast<int>(labels.size()) && theme.motion.enabled && theme.motion.speed > 0)
 		{
@@ -2499,14 +2515,14 @@ namespace orbis
 		const int first = std::clamp(static_cast<int>((clip.y / impl->scale - origin.y - 9) / step), 0, count);
 		const int end = std::clamp(static_cast<int>((clip.bottom() / impl->scale - origin.y) / step) + 1, first, count);
 		const int before = selected;
-		const int hovered = navigationBehavior(key, selected, itemRect(0), step, count, true);
+		const Id group = id(key);
+		const int hovered = navigationBehavior(group, selected, itemRect(0), step, count, true);
 		if (!visible)
 			return false;
 
 		const auto& colors = impl->theme.colors;
 		fillRect(rail, colors.background);
 		fillRect({ rail.right() - divider, rail.y, divider, height }, colors.border);
-		const Id group = id(key);
 		for (int i = first; i < end; ++i)
 		{
 			const Rect item = itemRect(i);
@@ -3707,7 +3723,7 @@ namespace orbis
 		impl->padding = {};
 		impl->cursorPosition = contentOrigin;
 		pushClipRect(content);
-		pushId(title);
+		impl->idStack.push_back(windowId);
 		impl->layoutStack.push_back(impl->makeLayout(
 			Impl::LayoutDirection::vertical,
 			contentOrigin,
@@ -4374,7 +4390,7 @@ namespace orbis
 		impl->padding = {};
 		impl->cursorPosition = contentOrigin;
 		pushClipRect(content);
-		pushId(id);
+		impl->idStack.push_back(scrollId);
 		impl->layoutStack.push_back(impl->makeLayout(
 			Impl::LayoutDirection::vertical,
 			contentOrigin,

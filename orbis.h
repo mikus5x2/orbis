@@ -833,7 +833,7 @@ namespace orbis
 			int rows, float height, bool opened);
 		bool choiceField(std::string_view key, int& selected, std::span<const std::string_view> items,
 			float width, bool showLabel);
-		int navigationBehavior(std::string_view key, int& selected, Rect first, float step, int count, bool vertical);
+		int navigationBehavior(Id group, int& selected, Rect first, float step, int count, bool vertical);
 		const Glyph* controlIcon(std::uint32_t icon) const noexcept;
 		void drawIcon(Rect rect, const Glyph& glyph, Color color);
 		void fieldText(Rect bounds, std::string_view value, Color color);
