@@ -279,21 +279,31 @@ namespace
 			}
 			else
 			{
+				ui.pushStyle(&orbis::Theme::Spacing::itemSpacing, { theme.spacing.itemSpacing.x, spacing / 3.0f });
 				ui.beginSection("glass", lucide::kLayers);
-				const auto p = ui.cursorPosition();
-				const float width = ui.contentRegionAvail().x;
-				const float x = p.x + width * 0.5f;
-				auto preview = theme.glass;
-				preview.opacity = 0.35f;
-				ui.glass({ p.x, p.y + 9, width, 34 }, theme.colors.window, 10, preview);
-				ui.advanceCursor({ width, 52 });
-				bool changed = ui.toggle("glass popups", theme.glassPopups, lucide::kLayers);
-				changed |= ui.toggle("liquid switches", theme.liquidToggles, lucide::kToggleLeft);
-				changed |= ui.sliderFloat("blur", theme.glass.blur, 0.0f, 5.0f, " px", 1);
-				changed |= ui.sliderFloat("refraction", theme.glass.refraction, 0.0f, 4.0f, " px", 1);
+				static int tint = 0;
+				constexpr orbis::Color tints[]{ orbis::Theme::Colors{}.glass,
+					orbis::Color::hex(0x232B3B), orbis::Color::hex(0x101014) };
+				bool changed = ui.combo("tint", tint, { "graphite", "slate", "ink" });
+				if (changed)
+					theme.colors.glass = tints[tint];
+				changed |= ui.toggle("glass popups", theme.glassPopups, lucide::kLayers);
+				changed |= ui.toggle("glass tooltips", theme.glassTooltips, lucide::kSearch);
+				ui.tooltip("glass tooltips", "use the same tint and blur as glass popups.", lucide::kSearch);
+				changed |= ui.toggle("glass inputs", theme.glassInputs, lucide::kType);
+				changed |= ui.toggle("satin switches", theme.liquidToggles, lucide::kToggleLeft);
+				int glassOpacity = static_cast<int>(theme.glass.opacity * 100 + 0.5f);
+				if (ui.sliderInt("opacity", glassOpacity, 30, 100, "%"))
+				{
+					theme.glass.opacity = glassOpacity * 0.01f;
+					changed = true;
+				}
+				changed |= ui.inputFloat("blur (px)", theme.glass.blur, 0.0f, 5.0f, 0.1f, 1);
+				changed |= ui.inputFloat("refraction (px)", theme.glass.refraction, 0.0f, 8.0f, 0.1f, 1);
+				ui.endSection();
+				ui.popStyle();
 				if (changed)
 					ui.setTheme(theme);
-				ui.endSection();
 			}
 		}
 		else
@@ -369,7 +379,10 @@ int main()
 	orbis::Theme theme{
 		.icons = { lucide::kKeyboard, lucide::kToggleLeft, lucide::kPower, lucide::kCopy,
 			lucide::kRotateCcw, lucide::kTrash2 },
-		.glassPopups = true
+		.glassPopups = true,
+		.liquidToggles = true,
+		.glassTooltips = true,
+		.glassInputs = true
 	};
 	ui.setTheme(theme);
 

@@ -308,10 +308,10 @@ namespace orbis
 
 	struct GlassStyle
 	{
-		float blur = 2.5f;
-		float opacity = 0.82f;
-		float refraction = 1.5f;
-		float highlight = 0.10f;
+		float blur = 3.5f;
+		float opacity = 0.78f;
+		float refraction = 0.8f;
+		float highlight = 0.15f;
 	};
 
 	struct Theme
@@ -338,6 +338,7 @@ namespace orbis
 			Color windowShadow = Color::hex(0, 0.52f);
 			Color sectionShadow = Color::hex(0, 0.22f);
 			Color popupShadow = Color::hex(0, 0.54f);
+			Color glass = Color::hex(0x202024);
 		};
 
 		struct Rounding
@@ -422,6 +423,8 @@ namespace orbis
 		GlassStyle glass;
 		bool glassPopups = false;
 		bool liquidToggles = false;
+		bool glassTooltips = false;
+		bool glassInputs = false;
 	};
 
 	using Index = std::uint32_t;
@@ -459,6 +462,7 @@ namespace orbis
 		Rect bounds;
 		float rounding;
 		GlassStyle style;
+		Vec2 light{ -0.5f, -0.866f };
 	};
 
 	struct DrawData
@@ -790,6 +794,7 @@ namespace orbis
 		Interaction interaction(Id widget, bool hovered, bool held, int selection = -1);
 		Color buttonColor(ButtonState state, const Theme::Colors& colors);
 		void drawHighlight(Rect bounds, Interaction motion, float rounding);
+		void glassField(Rect field, float hover, float focus);
 		void accentGlow(Rect rect, float strength);
 
 		struct NumericInput;

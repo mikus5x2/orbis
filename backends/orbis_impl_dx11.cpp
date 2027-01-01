@@ -54,8 +54,10 @@ namespace orbis
 			float highlight;
 			float edgeWidth;
 			float blur;
+			Vec2 light;
+			Vec2 padding;
 		};
-		static_assert(sizeof(GlassConstants) == 64);
+		static_assert(sizeof(GlassConstants) == 80);
 
 		struct BlurKernel
 		{
@@ -477,7 +479,7 @@ namespace orbis
 		const Vec2 inverse{ 1.0f / copy.width, 1.0f / copy.height };
 		const GlassConstants constants{ bounds, { float(x), float(y) }, inverse,
 			{ (width - 0.5f) * inverse.x, (height - 0.5f) * inverse.y }, glass.rounding, style.refraction,
-			style.opacity, style.highlight, std::clamp(glass.rounding * 0.6f, 2.0f, 12.0f), style.blur };
+			style.opacity, style.highlight, std::clamp(glass.rounding, 2.0f, 20.0f), style.blur, glass.light, {} };
 		D3D11_MAPPED_SUBRESOURCE mapped{};
 		if (FAILED(deviceContext->Map(glassConstants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
 			return false;
@@ -1105,6 +1107,7 @@ namespace orbis
 				float highlight;
 				float edgeWidth;
 				float blur;
+				float2 lightDirection;
 			};
 
 			float4 backdropSample(float2 uv)
@@ -1140,16 +1143,23 @@ namespace orbis
 					: (q.x > q.y ? float2(1, 0) : float2(0, 1));
 				normal *= sign(p);
 				float edge = saturate(1 - inset / edgeWidth);
-				float2 uv = (input.position.xy - origin + normal * refraction * edge * edge) * inverseSize;
+				float bend = edge * edge;
+				float2 offset = normal * refraction * bend;
+				float2 uv = (input.position.xy - origin + offset) * inverseSize;
 				float4 scene;
 				[branch] if (blur > 0)
 					scene = backdropFilter(uv, float2(0, inverseSize.y));
 				else
 					scene = backdropSample(uv);
-				float4 color = lerp(scene, float4(input.color.rgb, 1), opacity);
-				float light = saturate(dot(normal, float2(-0.45, -0.89)));
-				float rim = saturate(1 - abs(inset - 0.8) * 0.8);
-				float shine = highlight * ((0.22 + 0.55 * light) * rim + 0.23 * light * edge);
+				[branch] if (highlight == 0 && refraction == 0)
+					return lerp(scene, float4(input.color.rgb, 1), opacity) * input.color.a;
+				float contrast = dot(abs(scene.rgb - input.color.rgb), float3(0.213, 0.715, 0.072));
+				float density = opacity + opacity * (1 - opacity) * contrast;
+				float4 color = lerp(scene, float4(input.color.rgb, 1), density);
+				float2 local = p / halfSize;
+				float wash = saturate(0.5 - 0.45 * local.y + 0.15 * local.x * lightDirection.x);
+				float rim = saturate(1 - abs(inset - 0.85));
+				float shine = highlight * (0.17 * wash + rim * (0.16 + 0.52 * saturate(dot(normal, lightDirection))));
 				color.rgb = lerp(color.rgb, color.aaa, shine);
 				return color * input.color.a;
 			}

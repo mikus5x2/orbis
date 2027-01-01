@@ -146,12 +146,16 @@ Draw the background first, then apply one of these effects before drawing foregr
 
 ```cpp
 ui.backdropBlur({ 20, 20, 180, 60 }, 2.5f, 10.0f);
-ui.glass({ 20, 100, 180, 60 }, theme.colors.window, 10.0f, theme.glass);
+ui.glass({ 20, 100, 180, 60 }, theme.colors.glass, 10.0f, theme.glass);
 ```
 
 The DX11 backend samples pixels already drawn to the current target. It captures only the clipped region plus filter padding and reuses textures across frames. Blur and refraction scale with DPI and are capped at 8 and 32 physical pixels respectively. Zero blur skips the filter passes. Use an opaque background for correct compositing. The immediate context supports single-sample, single-mip, non-array RGBA8 and BGRA8 UNORM targets. Other targets skip standalone blur and use a solid tint for glass.
 
-Both `theme.glassPopups` and `theme.liquidToggles` default to false. The demo enables glass popups. Open **appearance → glass** to preview the effect and adjust blur and refraction. Liquid switches capture a small region per visible thumb and skip Gaussian filtering.
+`theme.glassPopups`, `theme.glassTooltips`, `theme.glassInputs` and `theme.liquidToggles` are independent and default to false. The demo enables all four. Open **appearance → glass** to preview glass inputs on the tint dropdown and numeric fields or hover over **glass tooltips** to preview a tooltip.
+
+`theme.glassInputs` covers text, numeric and hex fields, combo and dropdown buttons, the keybind button and its recording field. Each visible glass field captures its background before drawing its contents. Turn off glass inputs to keep solid buttons while retaining glass popup panels.
+
+Glass popups use `theme.colors.glass` with a soft directional highlight, subtle edge refraction and extra tint over high-contrast content. Set highlight and refraction to zero for a uniform tint over the filtered background. The existing `theme.liquidToggles` flag selects satin switches. Their tracks and animated thumbs use ordinary gradient geometry without backdrop copies or filter passes. Disabling motion fixes the popup light direction and snaps switches to their target.
 
 ## CPU benchmark
 
