@@ -95,8 +95,9 @@ namespace orbis
 		bool createDeviceObjects();
 		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> createTextureView(
 			const std::uint8_t* pixels, UINT width, UINT height);
-		bool createVertexBuffer(UINT capacity);
-		bool createIndexBuffer(UINT capacity);
+		bool createDynamicBuffer(Microsoft::WRL::ComPtr<ID3D11Buffer>& buffer, UINT bytes, D3D11_BIND_FLAG bind);
+		bool growBuffer(Microsoft::WRL::ComPtr<ID3D11Buffer>& buffer, UINT& capacity, std::size_t bytes, D3D11_BIND_FLAG bind);
+		bool uploadBuffer(ID3D11Buffer* buffer, const void* data, std::size_t bytes);
 		bool updateVertexBuffer(const std::vector<Vertex>& vertices);
 		bool updateIndexBuffer(const DrawData& data);
 		bool updateProjection(Vec2 displaySize);
@@ -133,7 +134,7 @@ namespace orbis
 		std::vector<TextureSlot> textures;
 		std::vector<DrawCommand> batches;
 		Vec2 projectionSize{};
-		UINT vertexCapacity = 0;
+		UINT vertexCapacityBytes = 0;
 		UINT indexCapacityBytes = 0;
 	};
 }

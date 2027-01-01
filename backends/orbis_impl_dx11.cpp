@@ -111,14 +111,6 @@ namespace orbis
 		{
 			return data.indices.size() * (compactIndices(data) ? sizeof(std::uint16_t) : sizeof(Index));
 		}
-
-		UINT growCapacity(UINT current, UINT required)
-		{
-			UINT capacity = current != 0 ? current : 1024;
-			while (capacity < required)
-				capacity *= 2;
-			return capacity;
-		}
 	}
 
 	struct D3D11Backend::EffectState
@@ -591,11 +583,8 @@ namespace orbis
 		const GlassConstants constants{ bounds, { float(x), float(y) }, inverse,
 			{ (width - 0.5f) * inverse.x, (height - 0.5f) * inverse.y }, glass.rounding, style.refraction,
 			style.opacity, style.highlight, std::clamp(glass.rounding, 2.0f, 20.0f), style.blur, glass.light, {} };
-		D3D11_MAPPED_SUBRESOURCE mapped{};
-		if (FAILED(deviceContext->Map(glassConstants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+		if (!uploadBuffer(glassConstants.Get(), &constants, sizeof(constants)))
 			return false;
-		std::memcpy(mapped.pData, &constants, sizeof(constants));
-		deviceContext->Unmap(glassConstants.Get(), 0);
 
 		if (source.captureBound)
 		{
@@ -963,11 +952,8 @@ namespace orbis
 		}
 		if (!state.bound || std::memcmp(&constants, &state.constants, sizeof(constants)) != 0)
 		{
-			D3D11_MAPPED_SUBRESOURCE mapped{};
-			if (FAILED(deviceContext->Map(effectConstants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+			if (!uploadBuffer(effectConstants.Get(), &constants, sizeof(constants)))
 				return false;
-			std::memcpy(mapped.pData, &constants, sizeof(constants));
-			deviceContext->Unmap(effectConstants.Get(), 0);
 			state.constants = constants;
 		}
 
@@ -1043,53 +1029,52 @@ namespace orbis
 		return view;
 	}
 
-	bool D3D11Backend::createVertexBuffer(UINT capacity)
+	bool D3D11Backend::createDynamicBuffer(Microsoft::WRL::ComPtr<ID3D11Buffer>& buffer, UINT bytes, D3D11_BIND_FLAG bind)
 	{
 		D3D11_BUFFER_DESC desc{};
-		desc.ByteWidth = capacity * static_cast<UINT>(sizeof(Vertex));
+		desc.ByteWidth = bytes;
 		desc.Usage = D3D11_USAGE_DYNAMIC;
-		desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+		desc.BindFlags = bind;
 		desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
 
-		Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;
-		if (FAILED(device->CreateBuffer(&desc, nullptr, buffer.GetAddressOf())))
+		Microsoft::WRL::ComPtr<ID3D11Buffer> next;
+		if (FAILED(device->CreateBuffer(&desc, nullptr, next.GetAddressOf())))
 			return false;
-
-		vertexBuffer = std::move(buffer);
-		vertexCapacity = capacity;
+		buffer = std::move(next);
 		return true;
 	}
 
-	bool D3D11Backend::createIndexBuffer(UINT capacity)
+	bool D3D11Backend::growBuffer(Microsoft::WRL::ComPtr<ID3D11Buffer>& buffer, UINT& capacity,
+		std::size_t bytes, D3D11_BIND_FLAG bind)
 	{
-		D3D11_BUFFER_DESC desc{};
-		desc.ByteWidth = capacity;
-		desc.Usage = D3D11_USAGE_DYNAMIC;
-		desc.BindFlags = D3D11_BIND_INDEX_BUFFER;
-		desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-
-		Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;
-		if (FAILED(device->CreateBuffer(&desc, nullptr, buffer.GetAddressOf())))
+		constexpr UINT limit = 0x80000000u;
+		if (bytes > limit)
 			return false;
+		UINT next = capacity ? capacity : static_cast<UINT>(bytes);
+		while (next < bytes)
+			next = next > limit / 2 ? limit : next * 2;
+		if (!createDynamicBuffer(buffer, next, bind))
+			return false;
+		capacity = next;
+		return true;
+	}
 
-		indexBuffer = std::move(buffer);
-		indexCapacityBytes = capacity;
+	__forceinline bool D3D11Backend::uploadBuffer(ID3D11Buffer* buffer, const void* data, std::size_t bytes)
+	{
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		if (FAILED(deviceContext->Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+			return false;
+		std::memcpy(mapped.pData, data, bytes);
+		deviceContext->Unmap(buffer, 0);
 		return true;
 	}
 
 	bool D3D11Backend::updateVertexBuffer(const std::vector<Vertex>& vertices)
 	{
-		const UINT count = static_cast<UINT>(vertices.size());
-		if (count > vertexCapacity && !createVertexBuffer(growCapacity(vertexCapacity, count)))
+		const auto bytes = vertices.size() * sizeof(Vertex);
+		if (bytes > vertexCapacityBytes && !growBuffer(vertexBuffer, vertexCapacityBytes, bytes, D3D11_BIND_VERTEX_BUFFER))
 			return false;
-
-		D3D11_MAPPED_SUBRESOURCE mapped{};
-		if (FAILED(deviceContext->Map(vertexBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
-			return false;
-
-		std::memcpy(mapped.pData, vertices.data(), count * sizeof(Vertex));
-		deviceContext->Unmap(vertexBuffer.Get(), 0);
-		return true;
+		return uploadBuffer(vertexBuffer.Get(), vertices.data(), bytes);
 	}
 
 	static bool canBatch(const DrawData& data, const DrawCommand& batch, const DrawCommand& next)
@@ -1121,8 +1106,7 @@ namespace orbis
 		const auto& indices = data.indices;
 		const UINT count = static_cast<UINT>(indices.size());
 		const auto bytes = indexBytes(data);
-		if (bytes > 0x80000000u || (bytes > indexCapacityBytes &&
-			!createIndexBuffer(growCapacity(indexCapacityBytes, static_cast<UINT>(bytes)))))
+		if (bytes > indexCapacityBytes && !growBuffer(indexBuffer, indexCapacityBytes, bytes, D3D11_BIND_INDEX_BUFFER))
 			return false;
 
 		batches.clear();
@@ -1198,12 +1182,8 @@ namespace orbis
 			-1.0f, 1.0f, 0.0f, 1.0f
 		};
 
-		D3D11_MAPPED_SUBRESOURCE mapped{};
-		if (FAILED(deviceContext->Map(constantBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+		if (!uploadBuffer(constantBuffer.Get(), projection, sizeof(projection)))
 			return false;
-
-		std::memcpy(mapped.pData, projection, sizeof(projection));
-		deviceContext->Unmap(constantBuffer.Get(), 0);
 		if (deviceContext->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE)
 			projectionSize = displaySize;
 		return true;
@@ -1448,17 +1428,12 @@ namespace orbis
 		D3D11_BLEND_DESC blend{};
 		targetBlendState->GetDesc(&blend);
 		blend.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;
-		D3D11_BUFFER_DESC buffer{};
-		buffer.ByteWidth = sizeof(EffectConstants);
-		buffer.Usage = D3D11_USAGE_DYNAMIC;
-		buffer.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-		buffer.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
 		return SUCCEEDED(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr,
 				effectVertexShader.ReleaseAndGetAddressOf()))
 			&& SUCCEEDED(device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr,
 				effectPixelShader.ReleaseAndGetAddressOf()))
 			&& SUCCEEDED(device->CreateBlendState(&blend, additiveBlendState.ReleaseAndGetAddressOf()))
-			&& SUCCEEDED(device->CreateBuffer(&buffer, nullptr, effectConstants.GetAddressOf()));
+			&& createDynamicBuffer(effectConstants, sizeof(EffectConstants), D3D11_BIND_CONSTANT_BUFFER);
 	}
 
 	bool D3D11Backend::createGlassPipeline()
@@ -1470,16 +1445,11 @@ namespace orbis
 		if (!compileShader("psGlassHorizontal", "ps_5_0", horizontal.GetAddressOf()) ||
 			!compileShader("psGlass", "ps_5_0", glass.GetAddressOf()))
 			return false;
-		D3D11_BUFFER_DESC desc{};
-		desc.ByteWidth = sizeof(GlassConstants);
-		desc.Usage = D3D11_USAGE_DYNAMIC;
-		desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-		desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
 		return SUCCEEDED(device->CreatePixelShader(horizontal->GetBufferPointer(), horizontal->GetBufferSize(),
 				nullptr, glassBlurShader.ReleaseAndGetAddressOf()))
 			&& SUCCEEDED(device->CreatePixelShader(glass->GetBufferPointer(), glass->GetBufferSize(),
 				nullptr, glassShader.ReleaseAndGetAddressOf()))
-			&& SUCCEEDED(device->CreateBuffer(&desc, nullptr, glassConstants.GetAddressOf()));
+			&& createDynamicBuffer(glassConstants, sizeof(GlassConstants), D3D11_BIND_CONSTANT_BUFFER);
 	}
 
 	bool D3D11Backend::createBlurPipeline()
@@ -1487,14 +1457,9 @@ namespace orbis
 		Microsoft::WRL::ComPtr<ID3DBlob> shader;
 		if (!compileShader("psBlur", "ps_5_0", shader.GetAddressOf()))
 			return false;
-		D3D11_BUFFER_DESC buffer{};
-		buffer.ByteWidth = sizeof(BlurKernel);
-		buffer.Usage = D3D11_USAGE_DYNAMIC;
-		buffer.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-		buffer.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
 		return SUCCEEDED(device->CreatePixelShader(shader->GetBufferPointer(), shader->GetBufferSize(), nullptr,
 				blurShader.ReleaseAndGetAddressOf()))
-			&& SUCCEEDED(device->CreateBuffer(&buffer, nullptr, blurKernel.GetAddressOf()));
+			&& createDynamicBuffer(blurKernel, sizeof(BlurKernel), D3D11_BIND_CONSTANT_BUFFER);
 	}
 
 	bool D3D11Backend::updateBlurKernel(float sigma)
@@ -1507,13 +1472,9 @@ namespace orbis
 			std::swap(kernelSigma, previousSigma);
 			return true;
 		}
-		if (kernelSigma > 0 && !previousKernel)
-		{
-			D3D11_BUFFER_DESC desc{};
-			blurKernel->GetDesc(&desc);
-			if (FAILED(device->CreateBuffer(&desc, nullptr, previousKernel.GetAddressOf())))
-				return false;
-		}
+		if (kernelSigma > 0 && !previousKernel &&
+			!createDynamicBuffer(previousKernel, sizeof(BlurKernel), D3D11_BIND_CONSTANT_BUFFER))
+			return false;
 		BlurKernel kernel{};
 		const UINT radius = static_cast<UINT>(std::ceil(3.0f * sigma));
 		const float factor = -0.5f / sigma / sigma;
@@ -1536,12 +1497,9 @@ namespace orbis
 			pair.first *= kernel.center;
 			pair.second *= kernel.center;
 		}
-		D3D11_MAPPED_SUBRESOURCE mapped{};
 		auto* buffer = previousKernel ? previousKernel.Get() : blurKernel.Get();
-		if (FAILED(deviceContext->Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+		if (!uploadBuffer(buffer, &kernel, sizeof(kernel)))
 			return false;
-		std::memcpy(mapped.pData, &kernel, sizeof(kernel));
-		deviceContext->Unmap(buffer, 0);
 		if (previousKernel)
 		{
 			blurKernel.Swap(previousKernel);
@@ -1581,13 +1539,7 @@ namespace orbis
 			inputLayout.GetAddressOf())))
 			return false;
 
-		D3D11_BUFFER_DESC bufferDesc{};
-		bufferDesc.ByteWidth = sizeof(float) * 16;
-		bufferDesc.Usage = D3D11_USAGE_DYNAMIC;
-		bufferDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-		bufferDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-
-		if (FAILED(device->CreateBuffer(&bufferDesc, nullptr, constantBuffer.GetAddressOf())))
+		if (!createDynamicBuffer(constantBuffer, sizeof(float) * 16, D3D11_BIND_CONSTANT_BUFFER))
 			return false;
 
 		const std::uint8_t whitePixel[4] = { 255, 255, 255, 255 };
@@ -1636,7 +1588,8 @@ namespace orbis
 		if (FAILED(device->CreateDepthStencilState(&depthDesc, depthStencilState.GetAddressOf())))
 			return false;
 
-		if (!createVertexBuffer(1024) || !createIndexBuffer(2048))
+		if (!growBuffer(vertexBuffer, vertexCapacityBytes, 1024 * sizeof(Vertex), D3D11_BIND_VERTEX_BUFFER) ||
+			!growBuffer(indexBuffer, indexCapacityBytes, 2048, D3D11_BIND_INDEX_BUFFER))
 			return false;
 
 		return true;

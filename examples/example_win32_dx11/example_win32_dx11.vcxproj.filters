@@ -2,15 +2,15 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="*.cpp" />
-    <ClCompile Include="*.cpp" />
-    <ClCompile Include="..\..\*.cpp" />
-    <ClCompile Include="..\..\orbis_internal.cpp" />
-    <ClCompile Include="..\..\backends\*.cpp" />
+    <ClCompile Include="..\..\orbis.cpp" />
+    <ClCompile Include="..\..\orbis_draw.cpp" />
+    <ClCompile Include="..\..\orbis_font.cpp" />
+    <ClCompile Include="..\..\orbis_image.cpp" />
     <ClCompile Include="..\..\backends\*.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="*.h" />
     <ClInclude Include="..\..\*.h" />
-    <ClInclude Include="..\..\backends\*.h" />
     <ClInclude Include="..\..\backends\*.h" />
   </ItemGroup>
 </Project>
