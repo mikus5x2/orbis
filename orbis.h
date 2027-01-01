@@ -268,6 +268,7 @@ namespace orbis
 			float child = 0.0f;
 			float frame = 0.0f;
 			float popup = 0.0f;
+			float section = 6.0f;
 		};
 
 		struct Spacing
@@ -276,6 +277,7 @@ namespace orbis
 			Vec2 windowPadding{ 12.0f, 12.0f };
 			Vec2 framePadding{ 8.0f, 4.0f };
 			float indent = 20.0f;
+			Vec2 sectionPadding{ 12.0f, 10.0f };
 		};
 
 		Colors colors;
@@ -453,6 +455,8 @@ namespace orbis
 		void endOverlay();
 		bool beginChild(std::string_view id, Vec2 size);
 		void endChild();
+		void beginSection(std::string_view title, std::uint32_t icon = 0);
+		void endSection();
 		void beginGroup();
 		void endGroup();
 		bool beginColumns(int count, float gap = -1.0f);

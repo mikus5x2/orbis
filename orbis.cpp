@@ -359,6 +359,16 @@ namespace orbis
 			std::size_t layerStackSize = 0;
 		};
 
+		struct SectionState
+		{
+			SavedState saved;
+			Rect card;
+			float paddingY;
+			std::size_t command;
+		};
+
+		std::vector<SectionState> sections;
+
 		struct PopupState
 		{
 			Id id = 0;
@@ -835,6 +845,7 @@ namespace orbis
 		impl->padding = {};
 		impl->wheelConsumed = false;
 		impl->containerStack.clear();
+		impl->sections.clear();
 		impl->alignmentStack.clear();
 		impl->layoutStack.clear();
 		impl->layoutStack.push_back(impl->makeLayout(
@@ -3239,6 +3250,88 @@ namespace orbis
 		impl->restoreState(state.saved);
 		advanceCursor({ state.rect.width, state.rect.height });
 		drawScrollIndicator(*this, state.contentRect, contentHeight, scrollY, maxScroll, impl->theme);
+	}
+
+	void Context::beginSection(std::string_view title, std::uint32_t icon)
+	{
+		const auto& theme = impl->theme;
+		const Vec2 origin = impl->cursorPosition;
+		const float width = contentRegionAvail().x;
+		const float header = std::max(18.0f, impl->font.lineHeight);
+		const float gap = std::max(0.0f, impl->itemSpacing.y);
+		const Rect heading{ origin.x, origin.y, width, header };
+		const Rect clip = impl->currentClip();
+		if (width > 0 && clip.width > 0 && clip.height > 0 && Impl::visible(impl->toPixels(heading), clip))
+		{
+			float offset = 0;
+			if (icon && impl->iconTexture.id && width >= 16)
+			{
+				const Glyph* glyph = findGlyph(impl->iconFont, icon);
+				if (glyph && glyph->size.x > 0 && glyph->size.y > 0)
+				{
+					drawIcon({ origin.x, origin.y + (header - 16) * 0.5f, 16, 16 }, *glyph, theme.colors.accent);
+					offset = 16 + impl->itemSpacing.x;
+				}
+			}
+			fieldText({ origin.x + offset, origin.y, width - offset, header }, title, theme.colors.accent);
+		}
+
+		const float padX = std::clamp(theme.spacing.sectionPadding.x, 0.0f, width * 0.5f);
+		const float padY = std::max(1.0f, theme.spacing.sectionPadding.y);
+		const Rect card{ origin.x, origin.y + header + gap, width, 0 };
+		auto& commands = impl->layers[static_cast<std::size_t>(impl->activeLayer())].commands;
+		impl->sections.push_back({ impl->saveState(), card, padY, commands.size() });
+		commands.emplace_back();
+
+		const Vec2 start{ card.x + padX, card.y + padY };
+		const float top = start.y + impl->activeScrollY();
+		const Rect region{ start.x, top, width - 2 * padX,
+			std::max(0.0f, impl->contentRegion.bottom() - top - padY) };
+		impl->contentRegion = region;
+		impl->cursorPosition = start;
+		impl->padding = { padX, padY };
+		pushId(title);
+		pushClipRect({ start.x, start.y, region.width, std::max(0.0f, clip.bottom() / impl->scale - start.y) });
+		impl->layoutStack.push_back(impl->makeLayout(Impl::LayoutDirection::vertical, start, {}, region));
+	}
+
+	void Context::endSection()
+	{
+		if (impl->sections.empty())
+			return;
+		const auto section = impl->sections.back();
+		impl->sections.pop_back();
+		Rect card = section.card;
+		card.height = impl->layoutStack.back().extent.y + 2 * section.paddingY;
+		impl->restoreState(section.saved);
+
+		auto& commands = impl->layers[static_cast<std::size_t>(impl->activeLayer())].commands;
+		const Rect clip = impl->currentClip();
+		const Rect rect = impl->toPixels(card);
+		if (rect.width > 0 && clip.width > 0 && clip.height > 0 && Impl::visible(rect, clip))
+		{
+			auto& data = impl->data;
+			const auto offset = static_cast<Index>(data.indices.size());
+			const auto& theme = impl->theme;
+			const float radius = std::min({ theme.rounding.section * impl->scale, rect.width * 0.5f, rect.height * 0.5f });
+			const auto paint = [&](Rect bounds, float rounding, Color color)
+			{
+				if (rounding > 0)
+					detail::addRoundedRectFill(data, bounds, rounding, color.packed(), impl->whiteUv);
+				else
+					detail::addQuad(data, snapRect(bounds), color.packed(), impl->whiteUv);
+			};
+			paint(rect, radius, theme.colors.border);
+			const float edge = snapThickness(impl->scale);
+			if (rect.width > edge * 2 && rect.height > edge * 2)
+				paint({ rect.x + edge, rect.y + edge, rect.width - edge * 2, rect.height - edge * 2 },
+					radius - edge, theme.colors.child);
+			commands[section.command] = { offset, static_cast<Index>(data.indices.size() - offset),
+				clip, impl->atlasTextureId, impl->currentZ() };
+		}
+		else
+			commands.erase(commands.begin() + section.command);
+		advanceCursor({ card.width, card.bottom() - impl->cursorPosition.y });
 	}
 
 	void Context::beginGroup()

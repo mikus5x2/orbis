@@ -143,18 +143,23 @@ namespace
 		ui.pushId(page);
 		if (page == 0)
 		{
-			ui.text("home");
 			ui.tabs("sections", tab, { "overview", "counter" });
 			if (tab == 0)
 			{
+				ui.beginSection("profile", lucide::kUser);
 				ui.inputText("profile", profile, "profile name");
+				ui.endSection();
+
+				ui.beginSection("preferences", lucide::kSettings);
 				ui.checkbox("show counter", showCounter);
 				ui.toggle("allow negative values", allowNegative);
 				ui.sliderInt("opacity", opacity, 0, 100, "%");
 				ui.combo("quality", quality, { "low", "medium", "high", "ultra" });
+				ui.endSection();
 			}
 			else
 			{
+				ui.beginSection("counter", lucide::kLayers);
 				ui.beginHorizontal();
 				if (ui.iconButton("decrement", lucide::kMinus) && (allowNegative || clicks > 0))
 					--clicks;
@@ -170,6 +175,7 @@ namespace
 					std::snprintf(label, sizeof(label), "%d", clicks);
 					ui.label("counter", label);
 				}
+				ui.endSection();
 			}
 		}
 		else if (page == 1)
@@ -180,6 +186,7 @@ namespace
 			ui.tabs("appearance", appearanceTab, { "colours", "layout" });
 			if (appearanceTab == 0)
 			{
+				ui.beginSection("colours", lucide::kPalette);
 				bool changed = ui.colorPicker("accent color", theme.colors.accent);
 				changed |= ui.toggle("custom text", customText, textColor);
 				if (changed)
@@ -187,21 +194,25 @@ namespace
 					theme.colors.text = customText ? textColor : orbis::Color::hex(0xFFFFFF);
 					ui.setTheme(theme);
 				}
+				ui.endSection();
 			}
 			else
 			{
+				ui.beginSection("layout", lucide::kLayoutGrid);
 				ui.sliderInt("opacity", opacity, 0, 100, "%");
 				ui.sliderFloat("spacing", spacing, 0.0f, 16.0f, " px", 1);
+				ui.endSection();
 			}
 		}
 		else
 		{
-			ui.text("settings");
+			ui.beginSection("settings", lucide::kSettings);
 			ui.label("renderer", "d3d11");
 			ui.inputInt("opacity", opacity, 0, 100);
 			ui.inputFloat("spacing", spacing, 0.0f, 16.0f, 0.5f, 1);
 			ui.combo("quality", quality, { "low", "medium", "high", "ultra" });
 			ui.toggle("allow negative values", allowNegative);
+			ui.endSection();
 		}
 		if (!allowNegative && clicks < 0)
 			clicks = 0;
@@ -230,6 +241,7 @@ int main()
 
 	const std::string iconPath = findIconFont();
 	const std::vector<std::uint32_t> icons = {
+		lucide::kUser,
 		lucide::kMinus,
 		lucide::kPlus,
 		lucide::kRotateCcw,
