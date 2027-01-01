@@ -92,7 +92,7 @@ namespace orbis
 		bool createVertexBuffer(UINT capacity);
 		bool createIndexBuffer(UINT capacity);
 		bool updateVertexBuffer(const std::vector<Vertex>& vertices);
-		bool updateIndexBuffer(const std::vector<Index>& indices);
+		bool updateIndexBuffer(const DrawData& data);
 		bool updateProjection(Vec2 displaySize);
 
 		Microsoft::WRL::ComPtr<ID3D11Device> device;
@@ -122,6 +122,7 @@ namespace orbis
 		Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> whiteTexture;
 		Microsoft::WRL::ComPtr<ID3D11SamplerState> samplerState;
 		std::vector<TextureSlot> textures;
+		std::vector<DrawCommand> batches;
 		Vec2 projectionSize{};
 		UINT vertexCapacity = 0;
 		UINT indexCapacity = 0;

@@ -162,7 +162,7 @@ namespace orbis
 	bool D3D11Backend::prepare(const DrawData& data)
 	{
 		if (!valid() || data.vertices.empty() || data.indices.empty() || data.commands.empty() ||
-			!updateProjection(data.displaySize) || !updateVertexBuffer(data.vertices) || !updateIndexBuffer(data.indices))
+			!updateProjection(data.displaySize) || !updateVertexBuffer(data.vertices) || !updateIndexBuffer(data))
 			return false;
 		if (collectingStats)
 			stats.uploadBytes += data.vertices.size() * sizeof(Vertex) + data.indices.size() * sizeof(Index);
@@ -380,7 +380,7 @@ namespace orbis
 		bool hasScissor = false;
 		std::optional<BackdropSource> backdrop;
 
-		for (const DrawCommand& command : data.commands)
+		for (const DrawCommand& command : batches.empty() ? data.commands : batches)
 		{
 			if (command.indexCount == 0)
 				continue;
@@ -955,17 +955,80 @@ namespace orbis
 		return true;
 	}
 
-	bool D3D11Backend::updateIndexBuffer(const std::vector<Index>& indices)
+	static bool canBatch(const DrawData& data, const DrawCommand& batch, const DrawCommand& next)
 	{
+		if (batch.backdrop || next.backdrop || batch.textureId != next.textureId)
+			return false;
+
+		const Rect outer = batch.clipRect;
+		const Rect inner = next.clipRect;
+		if (outer.x == inner.x && outer.y == inner.y && outer.width == inner.width && outer.height == inner.height)
+			return true;
+
+		if (next.indexCount > 96 || inner.x < outer.x || inner.y < outer.y ||
+			inner.right() > outer.right() || inner.bottom() > outer.bottom())
+			return false;
+
+		const Index* first = data.indices.data() + next.indexOffset;
+		for (Index i = 0; i < next.indexCount; ++i)
+		{
+			const Index index = first[i];
+			if (index >= data.vertices.size() || !inner.contains(data.vertices[index].position))
+				return false;
+		}
+		return true;
+	}
+
+	bool D3D11Backend::updateIndexBuffer(const DrawData& data)
+	{
+		const auto& indices = data.indices;
 		const UINT count = static_cast<UINT>(indices.size());
 		if (count > indexCapacity && !createIndexBuffer(growCapacity(indexCapacity, count)))
 			return false;
+
+		batches.clear();
+		bool reorder = false;
+		if (data.commands.size() > 1)
+		{
+			UINT offset = 0;
+			for (const auto& command : data.commands)
+			{
+				if (!command.indexCount || command.indexCount % 3 || command.indexOffset > count ||
+					command.indexCount > count - command.indexOffset || command.indexCount > count - offset)
+				{
+					batches.clear();
+					break;
+				}
+
+				reorder |= command.indexOffset != offset;
+				if (!batches.empty() && canBatch(data, batches.back(), command))
+					batches.back().indexCount += command.indexCount;
+				else
+				{
+					batches.push_back(command);
+					batches.back().indexOffset = offset;
+				}
+				offset += command.indexCount;
+			}
+			if (offset != count || batches.size() == data.commands.size())
+				batches.clear();
+		}
 
 		D3D11_MAPPED_SUBRESOURCE mapped{};
 		if (FAILED(deviceContext->Map(indexBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
 			return false;
 
-		std::memcpy(mapped.pData, indices.data(), count * sizeof(Index));
+		if (reorder && !batches.empty())
+		{
+			auto* destination = static_cast<Index*>(mapped.pData);
+			for (const auto& command : data.commands)
+			{
+				std::memcpy(destination, indices.data() + command.indexOffset, command.indexCount * sizeof(Index));
+				destination += command.indexCount;
+			}
+		}
+		else
+			std::memcpy(mapped.pData, indices.data(), count * sizeof(Index));
 		deviceContext->Unmap(indexBuffer.Get(), 0);
 		return true;
 	}

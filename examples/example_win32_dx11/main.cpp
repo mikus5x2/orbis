@@ -412,7 +412,7 @@ int main()
 		gpuTime = 0;
 		gpuTimer = {};
 	};
-	constexpr UINT syncInterval = 1;
+	constexpr UINT syncInterval = 0;
 	ComPtr<IDXGIOutput> pacedOutput;
 
 	while (running)
